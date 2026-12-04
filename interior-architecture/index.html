@@ -163,7 +163,7 @@
   .doc-reader.on{display:flex}
   .doc-bar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.08);color:#E8E8E6}
   .doc-bar b{flex:1;font-weight:500;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .doc-bar a.v-btn{text-decoration:none}
+  .doc-bar a.v-btn,a.v-btn{text-decoration:none}
   .doc-reader iframe{flex:1;width:100%;border:0;background:#525659}
   .doc-rows{display:flex;flex-direction:column;gap:8px;margin:6px 0 12px}
   .doc-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--hair);border-radius:4px;background:var(--paper-2)}
@@ -317,7 +317,7 @@
   <footer>
     <div class="sheet">
       <span id="footer-left"></span>
-      <button class="manage-link" id="manage-link">Manage archive</button>
+      <span><a class="manage-link" href="../viewer/shared.html" target="_blank" rel="noopener">Shared room for headsets</a> &nbsp;·&nbsp; <button class="manage-link" id="manage-link">Manage archive</button></span>
     </div>
   </footer>
 </div>
@@ -447,6 +447,7 @@
       <span class="v-pos" id="v-pos"></span>
     </div>
     <div class="v-actions">
+      <a class="v-btn" id="v-room" hidden target="_blank" rel="noopener" title="Open this work in the shared room, so a group of headsets all see it together">Shared room</a>
       <button class="v-btn" id="v-share" aria-expanded="false">Share</button>
       <button class="v-btn" id="v-bg" aria-pressed="false" title="Switch the scene background between dark and white">White background</button>
       <button class="v-btn" id="v-info" aria-pressed="true">Notes</button>
@@ -876,6 +877,14 @@ vRail.addEventListener('click', async e => {
   setTimeout(() => b.textContent = 'Copy', 1500);
 });
 
+/* the work's path for the shared room (viewer/shared.html): local, VR-ready scans only */
+function roomPath(p){
+  const v=(p.viewer||'').trim(), cat=MODELS_BASE.replace(/\/$/,'').split('/').pop();
+  if(!p.xr || !v || /^https?:/i.test(v)) return '';
+  if(/\.sog$/i.test(v)) return cat+'/'+v.split('/').pop();
+  if(/(^|\/)lod-meta\.json$/i.test(v)) return cat+'/'+v.split('/').slice(-2).join('/');
+  return '';
+}
 function openViewer(p,trigger,stepping,fromHash){
   if(!stepping) lastFocused=trigger||document.activeElement;
   closeShare(); reader.classList.remove('on'); rFrame.src='about:blank';
@@ -885,6 +894,7 @@ function openViewer(p,trigger,stepping,fromHash){
   vProject=p; vBg=p.bg==='white'?'white':'dark'; syncBgBtn();
   if(p.viewer){ const f=document.createElement('iframe'); f.src=resolveViewer(p.viewer,vBg); f.allow='fullscreen; xr-spatial-tracking'; f.title=`${p.title} — 3D viewer`; vStage.appendChild(f); }
   else vStage.innerHTML=`<div class="v-empty"><h3>This plate isn't linked to a viewer yet</h3><p>Open the admin, edit this project, and add its <code>superspl.at</code> scene link.</p></div>`;
+  const rp=roomPath(p); $('v-room').hidden=!rp; if(rp) $('v-room').href='../viewer/shared.html?model='+encodeURIComponent(rp);
   if(p.viewer && p.xr) vStage.insertAdjacentHTML('beforeend',`<div class="vr-flag" title="VR-ready — put on a WebXR headset and use the viewer's VR button">${VR_ICON}<span>VR ready</span></div>`);
   const meta=[['Type',p.type],['Year',p.year],['Studio',p.studio],['Scale',p.scale],['Size',p.size],['Materials',p.materials],['Captured',[p.captured,p.method].filter(Boolean).join(', ')]].filter(r=>r[1]).map(r=>`<dt>${esc(r[0])}</dt><dd>${esc(r[1])}</dd>`).join('');
   vRail.innerHTML=`<div class="r-author">${esc(maskName(p.author,p.consent))}</div><div class="r-title">${esc(p.title)}</div><dl class="v-meta">${meta}</dl>${docsPanel(p)}${citePanel(p)}<p class="r-notes-h">About this work</p><p class="r-notes${p.notes?'':' empty-note'}">${p.notes?esc(p.notes):'No notes added for this model yet.'}</p>`;
