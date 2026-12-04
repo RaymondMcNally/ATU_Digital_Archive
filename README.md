@@ -47,3 +47,18 @@ organised into catalogues. Static site — no backend required.
 - Large scans can be streamed: a folder in models/<catalogue>/ holding lod-meta.json and its
   chunk folders (made with PlayCanvas splat-transform). Put "<folder>/lod-meta.json" in the
   Model field, e.g. the-mall/lod-meta.json.
+
+## Shared room (a group of headsets on one model)
+- viewer/shared.html: open it on every headset (Quest browser) with the same room code.
+  The first device to join is the host: open it first on the presenter's laptop or tablet.
+  The host picks the model and can turn, scale, raise and reset it for everyone.
+- Each VR-ready work with a scan in this archive has a "Shared room" button in its viewer,
+  and every catalogue footer links to the room page.
+- Lining up in AR, chosen by the host for the whole room:
+  - Shared space: needs chrome://flags → "WebXR experiments" → Enabled on every headset.
+  - Tape marks: two marks on the floor at least a metre apart. In AR, touch mark A with the
+    front of the controller and squeeze the grip, then mark B. The model stands over mark A.
+- If the host leaves, the others choose a new host by themselves within about ten seconds.
+- Needs internet (PeerJS matchmaking, libraries from CDNs) and Wi-Fi that lets devices reach
+  each other. For a closed network run a PeerJS server and add ?peerhost=…&peerport=…&peerpath=…
+- Works hosted on superspl.at can't be used in the room; add their .sog files to models/.

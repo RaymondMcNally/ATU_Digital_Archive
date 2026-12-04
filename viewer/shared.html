@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ATU Digital Archive — Shared room</title>
+<!--
+  Shared room for the ATU Digital Archive.
+  Every headset (and, if you like, a presenter's laptop) opens this page and joins the same room
+  code. Everyone sees the same scan, posed the same way; in AR it sits in the same physical place.
+
+  Who's who
+  - The first device to join a room code is the HOST. Open it first on the presenter's laptop or
+    tablet: the host chooses the model and the alignment, and has buttons to turn, scale and move it.
+  - Everyone else is a GUEST and follows automatically. Anyone in a headset can also grab the model.
+  - If the host leaves, the remaining devices pick a new host by themselves and keep the model.
+
+  Lining the headsets up in AR (the host chooses one for the whole room)
+  - Shared space: the Quest browser's experimental shared space lines the headsets up by itself.
+    Needs chrome://flags → "WebXR experiments" → Enabled (then restart the browser) on EVERY headset.
+  - Tape marks: put two tape marks on the floor at least a metre apart. Mark A is where the model
+    stands; mark B sets which way it faces. In AR, touch the front of your controller to mark A and
+    squeeze the grip, then to mark B and squeeze. Press B or Y to do it again. No browser flag needed.
+  Lining up applies to AR. In VR nobody can see the room, so each headset shows the model in front
+  of the spot where that headset started; stand still or stay seated in VR.
+
+  Sync: PeerJS (WebRTC) between the devices, through the public PeerJS matchmaking server.
+  For a closed network, run your own PeerJS server and add ?peerhost=…&peerport=…&peerpath=…
+
+  URL parameters (all optional)
+    ?room=studio                        room code (everyone must use the same one)
+    &model=architecture/Zumpter.sog     preselect a model (host only), path under ../models/
+                                        (a streamed scan: architecture/the-mall/lod-meta.json)
+    &up=-y                              which way is up in the scan (-y is the archive default)
+    &size=0.6                           fit the model's longest side to this many metres when first chosen
+    &budget=1000000                     most splats drawn at once (keeps large scans smooth on a Quest)
+    &peerhost=… &peerport=443 &peerpath=/ &peersecure=1    your own PeerJS server
+
+  Controls in a headset (Touch controllers)
+    Trigger (hold)          grab the model and move/turn it with your hand
+    Thumbstick left/right   turn the model      Thumbstick up/down   scale the model
+    Grip (tape marks only)  record mark A, then mark B      B / Y    line up again
+  Each other device in the room appears as a small coloured block, so you can check the alignment.
+
+  Engine: PlayCanvas 2.24.1 (the same version as the bundled SuperSplat viewer).
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 15px/1.4 system-ui, sans-serif; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(540px, 92vw); max-height: 92vh; overflow: auto;
+           background: rgba(20,20,24,.94); border: 1px solid #333; border-radius: 14px; padding: 22px 24px; box-sizing: border-box; }
+  #panel.docked { left: 16px; top: 16px; transform: none; width: min(400px, calc(100vw - 32px)); }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  .sub { color: #9a9a9a; margin: 0 0 16px; font-size: 13px; }
+  label { display: block; margin: 12px 0 4px; font-size: 13px; color: #bbb; }
+  input, select, button { font: inherit; width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px;
+           border: 1px solid #444; background: #1c1c21; color: #eee; }
+  button { margin-top: 14px; background: #2b6cff; border-color: #2b6cff; font-weight: 600; cursor: pointer; }
+  button.quiet { background: #25252b; border-color: #444; font-weight: 500; margin-top: 0; padding: 8px 6px; }
+  button:disabled { background: #333; border-color: #333; color: #777; cursor: default; }
+  #status { margin-top: 14px; font-size: 13px; color: #9fd29f; white-space: pre-line; min-height: 3.6em; }
+  #status.warn { color: #f2c66d; }
+  .row { display: flex; gap: 10px; } .row > div { flex: 1; }
+  .tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+  #guestNote { display: none; margin-top: 10px; font-size: 13px; color: #bbb; }
+  details { margin-top: 14px; font-size: 13px; color: #bbb; } summary { cursor: pointer; color: #ddd; }
+  details p { margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h1>Shared room</h1>
+  <p class="sub">ATU Digital Archive · open this page on every headset in the room. Open it first on the presenter's laptop.</p>
+
+  <div class="row">
+    <div>
+      <label for="room">Room code</label>
+      <input id="room" value="studio" autocomplete="off" />
+    </div>
+    <div style="flex:0 0 120px">
+      <label>&nbsp;</label>
+      <button id="join" style="margin-top:0">Join</button>
+    </div>
+  </div>
+
+  <div id="hostBox" style="display:none">
+    <label for="model">Model (you are the host)</label>
+    <select id="model"></select>
+    <label for="align">Lining the headsets up in AR</label>
+    <select id="align">
+      <option value="shared">Shared space (needs the WebXR experiments flag on every headset)</option>
+      <option value="marks">Tape marks A and B on the floor</option>
+    </select>
+    <label>Move the model for everyone</label>
+    <div class="tools">
+      <button class="quiet" data-act="left" title="Turn left 15°">⟲ Turn</button>
+      <button class="quiet" data-act="right" title="Turn right 15°">Turn ⟳</button>
+      <button class="quiet" data-act="smaller" title="20% smaller">Smaller</button>
+      <button class="quiet" data-act="bigger" title="25% bigger">Bigger</button>
+      <button class="quiet" data-act="down" title="Lower 10 cm">Lower</button>
+      <button class="quiet" data-act="up" title="Raise 10 cm">Raise</button>
+      <button class="quiet" data-act="reset" title="Back to the middle, facing forward" style="grid-column: span 2">Reset</button>
+    </div>
+  </div>
+  <div id="guestNote">You are a guest. The host chooses the model.</div>
+
+  <div class="row">
+    <div><button id="enterAR" disabled>Enter shared AR</button></div>
+    <div><button id="enterVR" disabled>Enter VR</button></div>
+  </div>
+  <div id="status">Enter a room code and press Join.</div>
+
+  <details>
+    <summary>How to use the room</summary>
+    <p><b>Host first.</b> Open this page on the presenter's laptop or tablet and press Join before anyone else. That device chooses the model and moves it with the buttons above.</p>
+    <p><b>Headsets.</b> Open the same page, use the same room code, press Join, then Enter shared AR. A small coloured block shows where each other person is.</p>
+    <p><b>Tape marks.</b> If the host chose tape marks: touch the front of your controller to mark A on the floor and squeeze the grip, then do the same at mark B. The model stands over mark A. Press B or Y to line up again.</p>
+    <p><b>In a headset.</b> Hold the trigger to grab and move the model. Push the thumbstick left or right to turn it, and up or down to scale it. Everyone sees your changes.</p>
+  </details>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="module">
+import * as pc from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs';
+
+const $ = (id) => document.getElementById(id);
+const params = new URL(location.href).searchParams;
+const CATALOGUES = ['architecture', 'creative-design', 'fine-art', 'interior-architecture'];
+const PEER_PREFIX = 'atu-digital-archive-';          // keeps our room IDs apart on the public PeerJS server
+const PEER_OPTS = params.get('peerhost') ? {
+  host: params.get('peerhost'), port: Number(params.get('peerport')) || 443,
+  path: params.get('peerpath') || '/', secure: params.get('peersecure') !== '0'
+} : {};
+const UP_ROTATIONS = { 'y': [0, 0, 0], '-y': [180, 0, 0], 'z': [-90, 0, 0], '-z': [90, 0, 0] };
+const fitSize = Number(params.get('size')) || 0.6;
+const HOME = [0, 0.8, 0];                             // where the model stands in the room frame (80 cm above mark A / the origin)
+const HEAD_INTERVAL = 200, MODEL_INTERVAL = 66;       // ms: heads 5×/s, a moving model ~15×/s
+
+if (params.get('room')) $('room').value = params.get('room');
+function status(msg, warn = false) { $('status').textContent = msg; $('status').className = warn ? 'warn' : ''; }
+const maskName = (n, ok) => { const w = String(n || '').trim().split(/\s+/); return ok || w.length < 2 ? w.join(' ') : w[0] + ' ' + w[w.length - 1][0] + '.'; };
+
+// ---------------------------------------------------------------- PlayCanvas scene
+const canvas = $('c');
+const app = new pc.Application(canvas, { graphicsDeviceOptions: { alpha: true, antialias: false } });
+app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
+app.setCanvasResolution(pc.RESOLUTION_AUTO);
+window.addEventListener('resize', () => app.resizeCanvas());
+if (app.scene.gsplat) app.scene.gsplat.splatBudget = Number(params.get('budget')) || 1000000;
+app.start();
+
+const rig = new pc.Entity('rig');                     // XR poses are relative to the camera's parent: keep it at the origin
+app.root.addChild(rig);
+const camera = new pc.Entity('camera');
+const CLEAR_AR = new pc.Color(0, 0, 0, 0), CLEAR_VR = new pc.Color(0.07, 0.07, 0.08, 1);
+camera.addComponent('camera', { clearColor: CLEAR_AR, nearClip: 0.05, farClip: 200 });
+camera.setPosition(0, 1.6, 2);
+rig.addChild(camera);
+
+// room = the frame every device agrees on. With the shared space it is the XR origin; with tape
+// marks it sits on mark A, its +x axis pointing at mark B. Everything sent over the network is in it.
+const room = new pc.Entity('room');
+app.root.addChild(room);
+const modelRoot = new pc.Entity('modelRoot');         // the shared pose (position, rotation, scale)
+modelRoot.setLocalPosition(...HOME);
+room.addChild(modelRoot);
+let modelInner = null, currentModel = null, currentUp = params.get('up') || '-y', loadToken = 0, modelLongest = 1;
+
+function modelUrl(path) { return '../models/' + path.split('/').map(encodeURIComponent).join('/'); }
+function loadModel(path, up = '-y') {
+  if (path === currentModel && up === currentUp && modelInner) return;
+  currentModel = path; currentUp = up;
+  const token = ++loadToken;
+  if (modelInner) { modelInner.destroy(); modelInner = null; }
+  status('Loading ' + niceName(path) + ' …');
+  const asset = new pc.Asset(path + '#' + token, 'gsplat', { url: modelUrl(path) });   // a lod-meta.json loads as a streamed scan
+  app.assets.add(asset);
+  asset.once('error', (e) => status('Could not load the model: ' + e, true));
+  asset.ready(() => {
+    if (token !== loadToken) return;                  // a newer choice arrived while this loaded
+    const inner = new pc.Entity('splat');
+    inner.addComponent('gsplat', { asset });
+    const rot = UP_ROTATIONS[up] ?? UP_ROTATIONS['-y'];
+    inner.setLocalEulerAngles(rot[0], rot[1], rot[2]);
+
+    // centre the model on the pivot, with its lowest point on the pivot
+    const m = new pc.Mat4().setTRS(pc.Vec3.ZERO, inner.getLocalRotation(), pc.Vec3.ONE);
+    const box = new pc.BoundingBox(); box.setFromTransformedAabb(asset.resource.aabb, m);
+    inner.setLocalPosition(-box.center.x, -box.center.y + box.halfExtents.y, -box.center.z);
+    modelLongest = 2 * Math.max(box.halfExtents.x, box.halfExtents.y, box.halfExtents.z) || 1;
+
+    // a freshly chosen model is fitted to fitSize metres by the host; guests get the scale from the host
+    if (isHost && !hasPlacedOnce) { fitScale(); broadcastModel(); }
+    modelRoot.addChild(inner);
+    modelInner = inner;
+    status(statusLine());
+  });
+  app.assets.load(asset);
+}
+function fitScale() { const s = fitSize / modelLongest; modelRoot.setLocalScale(s, s, s); }
+function niceName(path) { return path.endsWith('lod-meta.json') ? path.split('/').slice(-2)[0] : path.split('/').pop(); }
+
+// markers for the other devices (children of room, so they line up with it)
+const peerMarkers = {};
+const MARKER_COLOURS = [[1, .45, .2], [.3, .8, 1], [.6, 1, .4], [1, .4, .8], [1, .9, .3], [.7, .5, 1], [.2, 1, .8], [1, .2, .3]];
+let markerCount = 0;
+function solidMaterial(c) { const mat = new pc.StandardMaterial(); mat.diffuse = new pc.Color(...c); mat.emissive = new pc.Color(...c); mat.update(); return mat; }
+function markerFor(id) {
+  if (peerMarkers[id]) return peerMarkers[id];
+  const e = new pc.Entity('peer-' + id);
+  e.addComponent('render', { type: 'box', material: solidMaterial(MARKER_COLOURS[markerCount++ % MARKER_COLOURS.length]) });
+  e.setLocalScale(0.16, 0.08, 0.1);                   // roughly headset-sized block
+  room.addChild(e);
+  peerMarkers[id] = e;
+  return e;
+}
+function removeMarker(id) { if (peerMarkers[id]) { peerMarkers[id].destroy(); delete peerMarkers[id]; } }
+function clearMarkers() { for (const id of Object.keys(peerMarkers)) removeMarker(id); }
+
+// world pose -> room frame
+const invRoom = new pc.Mat4(), tmpM = new pc.Mat4(), outM = new pc.Mat4();
+function toRoom(pos, rot) {
+  invRoom.copy(room.getWorldTransform()).invert();
+  tmpM.setTRS(pos, rot, pc.Vec3.ONE);
+  outM.mul2(invRoom, tmpM);
+  const p = new pc.Vec3(); outM.getTranslation(p);
+  return { p, r: new pc.Quat().setFromMat4(outM) };
+}
+
+// ---------------------------------------------------------------- networking (PeerJS)
+let peer = null, isHost = false, hostConn = null, hasPlacedOnce = false, roomCode = '', rejoinTimer = null;
+let alignMode = 'shared';
+const guests = {};                                    // host only: peerId -> DataConnection
+
+// heartbeats: a device that closes or sleeps can take half a minute to drop off WebRTC, so
+// everyone says hello every second and silence for a few seconds counts as gone
+const HB_INTERVAL = 1000, HOST_TIMEOUT = 5000, GUEST_TIMEOUT = 8000;
+let lastFromHost = 0;
+const lastFromGuest = {};
+setInterval(() => {
+  const now = performance.now();
+  if (!peer) return;
+  if (isHost) {
+    toAllGuests({ t: 'hb' });
+    for (const [id, c] of Object.entries(guests)) if (now - (lastFromGuest[id] || now) > GUEST_TIMEOUT) { try { c.close(); } catch {} dropGuest(id); }
+  } else if (hostConn && hostConn.open) {
+    send(hostConn, { t: 'hb' });
+    if (now - lastFromHost > HOST_TIMEOUT) { status('Lost the host. Finding a new host …', true); scheduleRejoin(); }
+  }
+}, HB_INTERVAL);
+function dropGuest(id) { delete guests[id]; delete lastFromGuest[id]; removeMarker(id); toAllGuests({ t: 'leave', id }); status(statusLine()); }
+
+function send(conn, msg) { if (conn && conn.open) conn.send(msg); }
+function toAllGuests(msg, exceptId) { for (const [id, c] of Object.entries(guests)) if (id !== exceptId) send(c, msg); }
+
+function modelState() {
+  const p = modelRoot.getLocalPosition(), r = modelRoot.getLocalRotation(), s = modelRoot.getLocalScale().x;
+  return { t: 'model', path: currentModel, up: currentUp, align: alignMode, p: [p.x, p.y, p.z], r: [r.x, r.y, r.z, r.w], s };
+}
+function applyModelState(m) {
+  if (m.align && m.align !== alignMode) setAlign(m.align);
+  if (m.path && (m.path !== currentModel || m.up !== currentUp)) loadModel(m.path, m.up);
+  modelRoot.setLocalPosition(m.p[0], m.p[1], m.p[2]);
+  modelRoot.setLocalRotation(m.r[0], m.r[1], m.r[2], m.r[3]);
+  modelRoot.setLocalScale(m.s, m.s, m.s);
+  hasPlacedOnce = true;
+}
+function broadcastModel() {
+  if (!peer || !currentModel) return;
+  const msg = modelState();
+  if (isHost) toAllGuests(msg); else send(hostConn, msg);
+}
+
+function handleMessage(fromId, msg) {
+  if (isHost) lastFromGuest[fromId] = performance.now(); else lastFromHost = performance.now();
+  if (msg.t === 'hb') return;
+  if (msg.t === 'model') {
+    applyModelState(msg);
+    if (isHost) toAllGuests(msg, fromId);              // relay a guest's move to the other guests
+  } else if (msg.t === 'head') {
+    const id = msg.id ?? fromId;
+    if (!peer || id === peer.id) return;
+    const m = markerFor(id);
+    m.setLocalPosition(msg.p[0], msg.p[1], msg.p[2]);
+    m.setLocalRotation(msg.r[0], msg.r[1], msg.r[2], msg.r[3]);
+    if (isHost) toAllGuests({ ...msg, id }, fromId);
+  } else if (msg.t === 'leave') {
+    removeMarker(msg.id);
+  }
+}
+
+function join() {
+  roomCode = $('room').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || 'studio';
+  $('room').value = roomCode;
+  $('join').disabled = true; $('room').disabled = true;
+  $('panel').classList.add('docked');
+  connect();
+}
+
+// claim the room as host; if the ID is taken, someone is already hosting -> join them as a guest
+function connect() {
+  clearTimeout(rejoinTimer);
+  const hostId = PEER_PREFIX + roomCode;
+  status('Connecting to room "' + roomCode + '" …');
+  peer = new Peer(hostId, PEER_OPTS);
+  const me = peer;
+  peer.on('open', () => { if (peer === me) { isHost = true; becameHost(); } });
+  peer.on('disconnected', () => { if (peer === me && !me.destroyed) me.reconnect(); });   // lost the matchmaking server, keep the room
+  peer.on('error', (err) => {
+    if (peer !== me) return;
+    if (err.type === 'unavailable-id') {
+      me.destroy();
+      peer = new Peer(PEER_OPTS);
+      const g = peer;
+      peer.on('open', () => { if (peer === g) becomeGuest(hostId); });
+      peer.on('disconnected', () => { if (peer === g && !g.destroyed) g.reconnect(); });
+      peer.on('error', (e) => {
+        if (peer !== g) return;
+        if (e.type === 'peer-unavailable') { status('The host has just left. Finding a new host …', true); scheduleRejoin(); }
+        else status('Network error: ' + e.type + '\nIf this keeps happening the Wi-Fi may be blocking WebRTC.', true);
+      });
+    } else {
+      status('Network error: ' + err.type + '. Trying again …', true);
+      scheduleRejoin(3000);
+    }
+  });
+}
+
+// the host left: drop everything and run connect() again after a random pause, so one device becomes the new host
+function scheduleRejoin(extra = 0) {
+  clearTimeout(rejoinTimer);
+  if (peer) { const old = peer; peer = null; try { old.destroy(); } catch {} }
+  isHost = false; hostConn = null;
+  for (const k of Object.keys(guests)) delete guests[k];
+  clearMarkers();
+  $('hostBox').style.display = 'none'; $('guestNote').style.display = 'none';
+  rejoinTimer = setTimeout(connect, extra + 500 + Math.random() * 2000);
+}
+
+function becameHost() {
+  $('hostBox').style.display = 'block'; $('guestNote').style.display = 'none';
+  $('enterAR').disabled = false; $('enterVR').disabled = false;
+  $('align').value = alignMode;
+  status(statusLine());
+  peer.on('connection', (conn) => {
+    conn.on('open', () => {
+      guests[conn.peer] = conn; lastFromGuest[conn.peer] = performance.now();
+      if (currentModel) send(conn, modelState());
+      status(statusLine());
+    });
+    conn.on('data', (msg) => handleMessage(conn.peer, msg));
+    conn.on('close', () => { if (guests[conn.peer] === conn) dropGuest(conn.peer); });
+  });
+  populateModels();
+}
+
+function becomeGuest(hostId) {
+  $('guestNote').style.display = 'block'; $('hostBox').style.display = 'none';
+  const conn = peer.connect(hostId, { reliable: true });
+  hostConn = conn;
+  setTimeout(() => { if (hostConn === conn && !conn.open) { status('Could not reach the host. Trying again …', true); scheduleRejoin(); } }, 8000);
+  conn.on('open', () => { lastFromHost = performance.now(); $('enterAR').disabled = false; $('enterVR').disabled = false; status(statusLine()); });
+  conn.on('data', (msg) => handleMessage(hostId, msg));
+  conn.on('close', () => { if (hostConn !== conn) return; status('The host left. Finding a new host …', true); scheduleRejoin(); });
+}
+
+function statusLine() {
+  const who = isHost ? 'Host' : 'Guest';
+  const n = isHost ? Object.keys(guests).length : (hostConn?.open ? 1 : 0);
+  const others = isHost ? `${n} other device${n === 1 ? '' : 's'} connected` : (n ? 'connected to the host' : 'waiting for the host');
+  const model = currentModel ? '\nModel: ' + niceName(currentModel) : (isHost ? '\nChoose a model.' : '\nWaiting for the host to choose a model.');
+  const al = '\nLining up: ' + (alignMode === 'marks' ? 'tape marks A and B' : 'shared space');
+  let xr = '';
+  if (app.xr.active) {
+    if (app.xr.type === pc.XRTYPE_VR) xr = '\nIn VR.';
+    else if (alignMode === 'marks') xr = calib.step ? '\nAR: touch mark ' + (calib.step === 1 ? 'A' : 'B') + ' and squeeze the grip.' : '\nAR: lined up with the tape marks ✓';
+    else xr = `\nAR: ${spaceMode === 'shared' ? 'shared space ✓' : 'NOT shared. Turn on the WebXR experiments flag, or ask the host to use tape marks.'}`;
+  }
+  return `${who} · room "${roomCode}" · ${others}${model}${al}${xr}`;
+}
+
+// ---------------------------------------------------------------- model list from the catalogues
+async function populateModels() {
+  const sel = $('model');
+  sel.innerHTML = '<option value="">— choose a model —</option>';
+  for (const cat of CATALOGUES) {
+    try {
+      const list = await (await fetch(`../${cat}/projects.json`, { cache: 'no-cache' })).json();
+      const group = document.createElement('optgroup');
+      group.label = cat.replace('-', ' ');
+      for (const p of list) {
+        const v = (p.viewer || '').trim();
+        if (p.xr === false || /^https?:/i.test(v)) continue;
+        let path = '';
+        if (/\.sog$/i.test(v)) path = `${cat}/${v.split('/').pop()}`;
+        else if (/(^|\/)lod-meta\.json$/i.test(v)) path = `${cat}/${v.split('/').slice(-2).join('/')}`;
+        if (!path) continue;
+        const opt = document.createElement('option');
+        opt.value = path;
+        opt.dataset.up = p.introUp || '-y';
+        opt.textContent = `${p.title} — ${maskName(p.author, p.consent)}`;
+        group.appendChild(opt);
+      }
+      if (group.children.length) sel.appendChild(group);
+    } catch { /* catalogue missing or empty: skip it */ }
+  }
+  if (currentModel) { sel.value = currentModel; return; }      // a new host after a hand-over keeps the model
+  const pre = params.get('model');
+  if (pre) { sel.value = pre; if (sel.value) chooseModel(); else loadModel(pre, currentUp); }
+}
+function chooseModel() {
+  const opt = $('model').selectedOptions[0];
+  if (!opt || !opt.value) return;
+  hasPlacedOnce = false;
+  modelRoot.setLocalPosition(...HOME); modelRoot.setLocalEulerAngles(0, 0, 0);
+  loadModel(opt.value, params.get('up') || opt.dataset.up || '-y');
+}
+$('model').addEventListener('change', chooseModel);
+$('join').addEventListener('click', join);
+$('room').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+
+function setAlign(mode) {
+  alignMode = mode === 'marks' ? 'marks' : 'shared';
+  $('align').value = alignMode;
+  if (alignMode === 'shared') { room.setPosition(0, 0, 0); room.setEulerAngles(0, 0, 0); calib.step = 0; hideCalibDots(); }
+  else if (app.xr.active && app.xr.type === pc.XRTYPE_AR) startCalibration();
+  status(statusLine());
+}
+$('align').addEventListener('change', () => { setAlign($('align').value); broadcastModel(); if (!currentModel && isHost) toAllGuests({ t: 'model', align: alignMode, p: HOME, r: [0, 0, 0, 1], s: modelRoot.getLocalScale().x }); });
+
+// presenter buttons (host): turn, scale, raise, reset
+document.querySelectorAll('.tools button').forEach((b) => b.addEventListener('click', () => {
+  const act = b.dataset.act, p = modelRoot.getLocalPosition().clone(), s = modelRoot.getLocalScale().x;
+  if (act === 'left' || act === 'right') {
+    const q = new pc.Quat().setFromEulerAngles(0, act === 'left' ? 15 : -15, 0);
+    modelRoot.setLocalRotation(q.mul(modelRoot.getLocalRotation().clone()));
+  } else if (act === 'bigger' || act === 'smaller') {
+    const n = Math.min(Math.max(s * (act === 'bigger' ? 1.25 : 0.8), 0.001), 50); modelRoot.setLocalScale(n, n, n);
+  } else if (act === 'up' || act === 'down') {
+    modelRoot.setLocalPosition(p.x, p.y + (act === 'up' ? 0.1 : -0.1), p.z);
+  } else if (act === 'reset') {
+    modelRoot.setLocalPosition(...HOME); modelRoot.setLocalEulerAngles(0, 0, 0); fitScale();
+  }
+  hasPlacedOnce = true;
+  broadcastModel();
+}));
+
+// ---------------------------------------------------------------- lining up with tape marks
+const calib = { step: 0, a: null };
+const dotA = new pc.Entity('markA'), dotB = new pc.Entity('markB');
+dotA.addComponent('render', { type: 'sphere', material: solidMaterial([1, .25, .2]) });
+dotB.addComponent('render', { type: 'sphere', material: solidMaterial([.2, .9, .4]) });
+for (const d of [dotA, dotB]) { d.setLocalScale(0.04, 0.04, 0.04); d.enabled = false; app.root.addChild(d); }
+function hideCalibDots() { dotA.enabled = false; dotB.enabled = false; }
+function startCalibration() { calib.step = 1; calib.a = null; hideCalibDots(); status(statusLine()); }
+function pulse(src, n = 1) {
+  const h = src.inputSource?.gamepad?.hapticActuators?.[0];
+  for (let i = 0; i < n; i++) setTimeout(() => { try { h?.pulse(0.7, 90); } catch {} }, i * 180);
+}
+function tipOf(src) { return (src.getOrigin ? src.getOrigin() : src.getPosition()).clone(); }
+app.xr.input.on('squeezestart', (src) => {
+  if (!calib.step || !app.xr.active || app.xr.type !== pc.XRTYPE_AR) return;
+  const p = tipOf(src);
+  if (calib.step === 1) {
+    calib.a = p; dotA.setPosition(p); dotA.enabled = true; calib.step = 2; pulse(src);
+  } else {
+    const dx = p.x - calib.a.x, dz = p.z - calib.a.z;
+    if (Math.hypot(dx, dz) < 0.5) { pulse(src, 3); return; }      // marks must be at least half a metre apart
+    dotB.setPosition(p); dotB.enabled = true;
+    room.setPosition(calib.a.x, (calib.a.y + p.y) / 2, calib.a.z);  // mark A on the floor; room +x points at mark B
+    room.setEulerAngles(0, Math.atan2(-dz, dx) * 180 / Math.PI, 0);
+    calib.step = 0; pulse(src, 2);
+    setTimeout(hideCalibDots, 4000);
+  }
+  status(statusLine());
+});
+
+// ---------------------------------------------------------------- WebXR
+let spaceMode = null;
+function startXR(type) {
+  if (!app.xr.isAvailable(type)) { status(`Immersive ${type === pc.XRTYPE_AR ? 'AR' : 'VR'} is not available in this browser. Open this page in the Quest browser.`, true); return; }
+  camera.camera.clearColor = type === pc.XRTYPE_AR ? CLEAR_AR : CLEAR_VR;
+  // 'shared' is the Quest browser's experimental shared space; fall back to local-floor if it is not on
+  const wantShared = type === pc.XRTYPE_AR && alignMode === 'shared';
+  const fallback = () => app.xr.start(camera.camera, type, pc.XRSPACE_LOCALFLOOR, {
+    callback: (err2) => { if (err2) status('Could not start: ' + err2.message, true); else spaceMode = 'local-floor'; }
+  });
+  if (!wantShared) { fallback(); return; }
+  app.xr.start(camera.camera, type, 'shared', { callback: (err) => { if (!err) spaceMode = 'shared'; else fallback(); } });
+}
+$('enterAR').addEventListener('click', () => startXR(pc.XRTYPE_AR));
+$('enterVR').addEventListener('click', () => startXR(pc.XRTYPE_VR));
+
+app.xr.on('start', () => {
+  $('panel').style.display = 'none';
+  if (app.xr.type === pc.XRTYPE_AR && alignMode === 'marks') startCalibration();
+  if (app.xr.type === pc.XRTYPE_VR && alignMode === 'marks') { room.setPosition(0, 0, 0); room.setEulerAngles(0, 0, 0); calib.step = 0; }
+  // in shared space the host places a freshly chosen model 1 m in front of where they are looking
+  setTimeout(() => {
+    if (isHost && !hasPlacedOnce && currentModel && alignMode === 'shared') {
+      const f = camera.forward.clone(); f.y = 0; f.normalize();
+      const p = camera.getPosition();
+      modelRoot.setPosition(p.x + f.x, Math.max(0.6, p.y - 0.6), p.z + f.z);
+      hasPlacedOnce = true;
+      broadcastModel();
+    }
+  }, 1500);                                           // give the shared space a moment to settle (it may reset once)
+  status(statusLine());
+});
+app.xr.on('end', () => {
+  $('panel').style.display = 'block'; spaceMode = null; calib.step = 0; hideCalibDots();
+  camera.camera.clearColor = CLEAR_AR; status(statusLine());
+});
+
+// grab with the trigger, turn/scale with the thumbstick, B/Y to line up again
+let grab = null;                                      // { src, offPos, offRot }
+app.xr.input.on('selectstart', (src) => {
+  if (!src.grip && !src.hand) return;
+  const cRot = src.getRotation(), cPos = src.getPosition();
+  const inv = cRot.clone().invert();
+  const offPos = inv.transformVector(modelRoot.getPosition().clone().sub(cPos));
+  const offRot = inv.clone().mul(modelRoot.getRotation());
+  grab = { src, offPos, offRot };
+});
+app.xr.input.on('selectend', (src) => { if (grab && grab.src === src) { grab = null; hasPlacedOnce = true; broadcastModel(); } });
+
+let lastHeadSent = 0, lastModelSent = 0, previewAngle = 0;
+const bWasDown = new Map();
+app.on('update', (dt) => {
+  if (!app.xr.active) {                               // laptop / browser preview: slowly circle the model
+    previewAngle += dt * 0.15;
+    const size = Math.max(modelLongest * modelRoot.getLocalScale().x, 0.2);
+    const t = modelRoot.getPosition().clone(); t.y += size * 0.4;
+    camera.setPosition(t.x + Math.sin(previewAngle) * size * 1.8, t.y + size * 0.6, t.z + Math.cos(previewAngle) * size * 1.8);
+    camera.lookAt(t);
+    return;
+  }
+  let changed = false;
+
+  if (grab) {
+    const cRot = grab.src.getRotation(), cPos = grab.src.getPosition();
+    if (cRot && cPos) {
+      modelRoot.setRotation(cRot.clone().mul(grab.offRot));
+      modelRoot.setPosition(cPos.clone().add(cRot.transformVector(grab.offPos)));
+      changed = true;
+    }
+  }
+  for (const src of app.xr.input.inputSources) {
+    const gp = src.gamepad;
+    if (!gp) continue;
+    if (gp.axes.length >= 4) {
+      const x = gp.axes[2], y = gp.axes[3];
+      if (Math.abs(x) > 0.2) { const q = new pc.Quat().setFromEulerAngles(0, -x * 60 * dt, 0); modelRoot.setLocalRotation(q.mul(modelRoot.getLocalRotation().clone())); changed = true; }
+      if (Math.abs(y) > 0.2) { const s = modelRoot.getLocalScale().x * (1 - y * dt); const c = Math.min(Math.max(s, 0.001), 50); modelRoot.setLocalScale(c, c, c); changed = true; }
+    }
+    const down = !!gp.buttons[5]?.pressed;            // B / Y: line up with the tape marks again
+    if (down && !bWasDown.get(src) && alignMode === 'marks' && app.xr.type === pc.XRTYPE_AR) startCalibration();
+    bWasDown.set(src, down);
+  }
+
+  const now = performance.now();
+  if (changed && now - lastModelSent > MODEL_INTERVAL) { lastModelSent = now; hasPlacedOnce = true; broadcastModel(); }
+  if (peer && now - lastHeadSent > HEAD_INTERVAL) {
+    lastHeadSent = now;
+    const h = toRoom(camera.getPosition(), camera.getRotation());
+    const msg = { t: 'head', id: peer.id, p: [h.p.x, h.p.y, h.p.z], r: [h.r.x, h.r.y, h.r.z, h.r.w] };
+    if (isHost) toAllGuests(msg); else send(hostConn, msg);
+  }
+});
+
+// test hook (used by the automated check; harmless otherwise)
+window.__room = { app, room, modelRoot, state: () => ({ isHost, currentModel, alignMode, model: modelState(), guests: Object.keys(guests).length, connected: !!hostConn?.open, peers: Object.keys(peerMarkers).length, loaded: !!modelInner }) };
+</script>
+</body>
+</html>
