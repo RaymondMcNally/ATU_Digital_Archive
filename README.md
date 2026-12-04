@@ -62,3 +62,16 @@ organised into catalogues. Static site — no backend required.
 - Needs internet (PeerJS matchmaking, libraries from CDNs) and Wi-Fi that lets devices reach
   each other. For a closed network run a PeerJS server and add ?peerhost=…&peerport=…&peerpath=…
 - Works hosted on superspl.at can't be used in the room; add their .sog files to models/.
+- Each headset gets a number and colour from the host (headset 1 orange, 2 blue, …); the
+  host's own headset is white. A headset's status line says which it is, before entering AR.
+
+## Wall projectors (show the room on a wall)
+- viewer/shared.html?view=wall&room=studio joins the room as a wall view. It never becomes the
+  host, and waits if the host isn't there yet. It shows the work's title and author.
+- The host's "Wall projectors show" control picks what the wall shows: an overview circling the
+  model with a post for each headset in its colour, or the view through one headset's eyes.
+- Two projectors side by side: &split=left on one and &split=right on the other make one wide
+  picture. Without split, each projector shows the full picture.
+- "Start Wall Projectors (Windows).bat" / "(Mac).command" open both projector windows full
+  screen. Edit the settings at the top: room code, WIDE or SAME, and each projector's position
+  and resolution on the desktop.
