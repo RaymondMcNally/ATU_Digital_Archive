@@ -94,10 +94,12 @@ const status = (t, warn) => { $('status').textContent = t; $('status').className
 // ---------------------------------------------------------------- data (published, or the admin page's unsaved copy in preview)
 let DATA = null;
 try { DATA = await (await fetch('proposals.json?v=' + Date.now(), { cache: 'no-store' })).json(); } catch { }
-if (PREVIEW) { try { const p = JSON.parse(localStorage.getItem('proposals-preview') || 'null'); if (p) DATA = p; } catch { } }
+// unsaved changes from the admin page only when it asks for them (&draft=1); plain ?preview=1 shows what is published
+const DRAFT = PREVIEW && params.has('draft');
+if (DRAFT) { try { const p = JSON.parse(localStorage.getItem('proposals-preview') || 'null'); if (p) DATA = p; } catch { } }
 if (!DATA || (!DATA.enabled && !PREVIEW)) { $('closed').style.display = 'grid'; await new Promise(() => {}); }   // closed: stop here
 $('panel').hidden = false;
-if (PREVIEW || !DATA.enabled) { $('banner').hidden = false; $('banner').textContent = DATA.enabled ? 'Preview of unsaved changes from the admin page.' : 'Preview: this page is switched off for visitors.'; }
+if (PREVIEW || !DATA.enabled) { $('banner').hidden = false; $('banner').textContent = DRAFT ? 'Preview of unsaved changes from the admin page.' : 'Preview: this page is switched off for visitors.'; }
 
 // ---------------------------------------------------------------- scene: root → table → world → borough (the grid)
 const app = new pc.Application($('c'), { mouse: new pc.Mouse($('c')), touch: new pc.TouchDevice($('c')), graphicsDeviceOptions: { alpha: true, antialias: true } });
@@ -212,7 +214,7 @@ async function openSite(s) {
   if (s.cleared) { clearedE = await loadScan(s.cleared, s.transform); if (clearedE) clearedE.enabled = false; }
   $('vr').disabled = !app.xr.isAvailable(pc.XRTYPE_VR); $('ar').disabled = !app.xr.isAvailable(pc.XRTYPE_AR);
   apply();
-  const pre = params.get('proposal'); if (pre) { const p = siteProposals().find((x) => x.file.endsWith(pre)); if (p) choose(p); }
+  const pre = params.get('proposal'); if (pre) { params.delete('proposal'); const p = siteProposals().find((x) => x.file.endsWith(pre)); if (p) choose(p); }
 }
 
 // ---------------------------------------------------------------- browser camera: orbit around the site's target
@@ -304,8 +306,16 @@ app.on('update', (dt) => {
   }
 });
 
+// ?proposal=<file> opens that proposal's own site; ?site=<id> opens a site
+function startSite() {
+  const pre = params.get('proposal'), want = params.get('site');
+  const p = pre && (DATA.proposals || []).find((x) => x.file.endsWith(pre));
+  const i = Math.max(0, sites.findIndex((s) => s.id === (p ? p.site : want)));
+  $('site').value = String(i);
+  return sites[i];
+}
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
-else openSite(sites[0]);
+else openSite(startSite());
 window.__prop = { app, choose, setMode, loaded, get site() { return site; } };
 </script>
 </body>
