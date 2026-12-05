@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Proposals admin (beta) — Design Archive, ATU Sligo</title>
+<link rel="icon" type="image/png" href="../logo.png">
+<style>
+  :root { --paper:#F7F7F5; --card:#fff; --ink:#1C1F20; --mute:#63696B; --rule:#D9DBD8; --teal:#2E5E5B; --warn:#b5532f; --ok:#2e7d4f }
+  @media (prefers-color-scheme: dark) { :root { --paper:#101213; --card:#171a1b; --ink:#ECEDEC; --mute:#9AA0A1; --rule:#2B3133; --teal:#66ABA4; --warn:#f0a07a; --ok:#7fcf9c } }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.5 Inter, system-ui, sans-serif }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 60px }
+  h1 { font: 500 24px "Space Grotesk", Inter, sans-serif; margin: 0 }
+  h2 { font: 500 16px "Space Grotesk", Inter, sans-serif; margin: 0 0 10px }
+  .beta { font: 600 10px/1 Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; background: #e08a5c; color: #fff; padding: 3px 6px; border-radius: 3px; vertical-align: 4px; margin-left: 6px }
+  .sub { color: var(--mute); margin: 4px 0 18px }
+  .card { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 16px 18px; margin-bottom: 14px }
+  .sw { display: flex; gap: 10px; align-items: center; font-weight: 500 }
+  .sw input { width: 18px; height: 18px }
+  .note { color: var(--mute); font-size: 13px; margin: 6px 0 0 }
+  table { width: 100%; border-collapse: collapse; font-size: 13px }
+  th, td { text-align: left; padding: 6px 6px 6px 0; border-bottom: 1px solid var(--rule); vertical-align: top }
+  th { color: var(--mute); font-weight: 500 }
+  input[type=text], textarea, select { width: 100%; font: inherit; color: inherit; background: transparent; border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px }
+  textarea { min-height: 56px }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px } .grid .full { grid-column: 1 / -1 }
+  label.f { display: block; font-size: 12px; color: var(--mute); margin-bottom: 3px }
+  .btn { font: inherit; border: 1px solid var(--rule); background: transparent; color: inherit; border-radius: 8px; padding: 7px 12px; cursor: pointer }
+  .btn.primary { background: var(--teal); border-color: var(--teal); color: #fff; font-weight: 500 }
+  .btn.sm { padding: 3px 8px; font-size: 12.5px }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px }
+  .warn { color: var(--warn) } .ok { color: var(--ok) }
+  #status { margin-top: 10px; white-space: pre-line }
+  code { font-size: 12.5px }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Proposals <span class="beta">beta</span></h1>
+  <p class="sub">Students' proposals on the archive's site scans. <a href="./?preview=1" target="_blank">Open the page in preview</a> · <a href="../">Design Archive</a></p>
+
+  <section class="card">
+    <label class="sw"><input type="checkbox" id="enabled"> Open the proposals page to visitors</label>
+    <p class="note">Off while the feature is in beta: visitors see "in preparation". You can still open it with <b>Preview</b> below or <code>proposals/?preview=1</code>. The page isn't linked from the rest of the archive.</p>
+  </section>
+
+  <section class="card">
+    <h2>Sites</h2>
+    <div id="sites"></div>
+    <p class="note">A site is a scan from the archive placed on the borough grid. Placing a new scan on the grid is a one-off fitting job: ask for it to be added.</p>
+  </section>
+
+  <section class="card">
+    <h2>Proposals</h2>
+    <div id="list"></div>
+  </section>
+
+  <section class="card">
+    <h2>Add a proposal</h2>
+    <div class="grid">
+      <div class="full"><label class="f" for="nFile">GLB file (exported from the Sligo Site Models 3D site kit, not moved)</label><input type="file" id="nFile" accept=".glb,model/gltf-binary"></div>
+      <div class="full" id="nCheck"></div>
+      <div><label class="f" for="nTitle">Title</label><input type="text" id="nTitle"></div>
+      <div><label class="f" for="nStudent">Student</label><input type="text" id="nStudent"></div>
+      <div><label class="f" for="nSite">Site</label><select id="nSite"></select></div>
+      <div><label class="f" for="nYear">Year</label><input type="text" id="nYear" placeholder="2026/27"></div>
+      <div class="full"><label class="f" for="nNotes">About the proposal (public)</label><textarea id="nNotes"></textarea></div>
+      <div class="full"><label class="sw" style="font-weight:400"><input type="checkbox" id="nConsent"> Show the student's full name publicly (only with their consent; otherwise first name and initial)</label></div>
+    </div>
+    <div class="btns"><button class="btn" id="add" disabled>Add to the list</button></div>
+  </section>
+
+  <section class="card">
+    <h2>Publish</h2>
+    <p class="note" id="changes" style="white-space:pre-line"></p>
+    <div class="btns">
+      <button class="btn" id="preview">Preview</button>
+      <button class="btn primary" id="publish">Publish to the live site</button>
+      <button class="btn" id="download">Download proposals.json</button>
+      <button class="btn" id="reload">Reload published</button>
+    </div>
+    <div id="status"></div>
+    <details style="margin-top:12px"><summary>GitHub connection</summary>
+      <p class="note">Uses the same token as the catalogue admin pages in this browser (fine-grained, <b>Contents: read and write</b> on the archive repository). Enter it here if you haven't saved it there.</p>
+      <div class="grid" style="margin-top:8px">
+        <div><label class="f" for="ghRepo">Repository</label><input type="text" id="ghRepo"></div>
+        <div><label class="f" for="ghBranch">Branch</label><input type="text" id="ghBranch"></div>
+        <div class="full"><label class="f" for="ghToken">Token</label><input type="text" id="ghToken" autocomplete="off" style="-webkit-text-security:disc"></div>
+      </div>
+      <div class="btns"><button class="btn sm" id="ghSave">Save in this browser</button></div>
+    </details>
+  </section>
+</main>
+
+<script>
+(async function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { } };
+  const status = (t, cls) => { $('status').textContent = t; $('status').className = cls || ''; };
+  const PATH = 'proposals/proposals.json';
+
+  // GitHub settings: shared with the catalogue admin pages
+  $('ghRepo').value = (read('archive-gh-owner') && read('archive-gh-repo')) ? read('archive-gh-owner') + '/' + read('archive-gh-repo') : 'RaymondMcNally/ATU_Digital_Archive';
+  $('ghBranch').value = read('archive-gh-branch') || 'main';
+  $('ghToken').value = read('archive-gh-token') || '';
+  $('ghSave').onclick = () => { const [o, r] = $('ghRepo').value.trim().split('/'); store('archive-gh-owner', o); store('archive-gh-repo', r); store('archive-gh-branch', $('ghBranch').value.trim() || 'main'); store('archive-gh-token', $('ghToken').value.trim() || null); status('Saved in this browser.', 'ok'); };
+  const gh = () => ({ repo: $('ghRepo').value.trim(), branch: $('ghBranch').value.trim() || 'main', token: $('ghToken').value.trim() });
+  const api = (p) => `https://api.github.com/repos/${gh().repo}/contents/${p.split('/').map(encodeURIComponent).join('/')}`;
+  const H = () => ({ Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + gh().token, 'X-GitHub-Api-Version': '2022-11-28' });
+  const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
+
+  // ---------------------------------------------------------------- data
+  let LIVE = null, DATA = null;
+  const pending = {};                                 // file path -> { bytes, url }
+  async function load() {
+    let d = null;
+    if (gh().token) {
+      try { const r = await fetch(api(PATH) + '?ref=' + encodeURIComponent(gh().branch), { headers: H(), cache: 'no-store' }); if (r.ok) { const j = await r.json(); d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\s/g, '')), (c) => c.charCodeAt(0)))); } } catch { }
+    }
+    if (!d) { try { d = await (await fetch('proposals.json?v=' + Date.now(), { cache: 'no-store' })).json(); } catch { d = { enabled: false, sites: [], proposals: [] }; } }
+    LIVE = JSON.stringify(d); DATA = d; for (const k of Object.keys(pending)) delete pending[k]; render();
+  }
+  const clean = () => JSON.parse(JSON.stringify(DATA, (k, v) => k === 'blob' ? undefined : v));
+  function changes() {
+    if (!LIVE) return '';
+    const a = JSON.parse(LIVE), b = clean(), out = [];
+    if (a.enabled !== b.enabled) out.push(b.enabled ? 'The page will be open to visitors.' : 'The page will be closed to visitors.');
+    const fa = new Set(a.proposals.map((p) => p.file)), fb = new Set(b.proposals.map((p) => p.file));
+    b.proposals.filter((p) => !fa.has(p.file)).forEach((p) => out.push('Add: ' + p.title));
+    a.proposals.filter((p) => !fb.has(p.file)).forEach((p) => out.push('Remove: ' + p.title));
+    if (!out.length && JSON.stringify(a) !== JSON.stringify(b)) out.push('Edited details.');
+    return out.length ? 'Not yet published:\n' + out.join('\n') : 'No changes from the live site.';
+  }
+  function render() {
+    $('enabled').checked = !!DATA.enabled;
+    $('sites').innerHTML = DATA.sites.length ? '<table><tr><th>Site</th><th>Scan</th><th>Grid fit</th></tr>' + DATA.sites.map((s) =>
+      `<tr><td>${esc(s.title)}</td><td><code>${esc(s.scan)}</code>${s.cleared ? `<br>cleared: <code>${esc(s.cleared)}</code>` : ''}</td><td>${s.fit ? 'ground within ' + s.fit.ground_median_error_m + ' m' : '—'}</td></tr>`).join('') + '</table>' : '<p class="note">No sites yet.</p>';
+    $('nSite').innerHTML = DATA.sites.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
+    $('list').innerHTML = DATA.proposals.length ? '<table><tr><th style="width:24%">Title</th><th style="width:18%">Student</th><th>Site</th><th>Year</th><th>Full name</th><th>File</th><th></th></tr>' + DATA.proposals.map((p, i) =>
+      `<tr><td><input type="text" data-i="${i}" data-k="title" value="${esc(p.title)}"></td><td><input type="text" data-i="${i}" data-k="student" value="${esc(p.student)}"></td>
+       <td><select data-i="${i}" data-k="site">${DATA.sites.map((s) => `<option value="${esc(s.id)}"${s.id === p.site ? ' selected' : ''}>${esc(s.title)}</option>`).join('')}</select></td>
+       <td><input type="text" data-i="${i}" data-k="year" value="${esc(p.year)}" style="width:80px"></td>
+       <td><input type="checkbox" data-i="${i}" data-k="consent"${p.consent ? ' checked' : ''}></td>
+       <td><code>${esc(p.file.split('/').pop())}</code>${pending[p.file] ? '<br><span class="warn">not yet published</span>' : ''}</td>
+       <td><a class="btn sm" href="./?preview=1&proposal=${encodeURIComponent(p.file.split('/').pop())}" target="_blank" data-prev>View</a> <button class="btn sm" data-del="${i}">Remove</button></td></tr>
+       <tr><td colspan="7"><textarea data-i="${i}" data-k="notes" placeholder="About the proposal (public)">${esc(p.notes)}</textarea></td></tr>`).join('') + '</table>' : '<p class="note">No proposals yet.</p>';
+    $('list').querySelectorAll('[data-k]').forEach((el) => el.oninput = el.onchange = () => { DATA.proposals[+el.dataset.i][el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; $('changes').textContent = changes(); });
+    $('list').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { const p = DATA.proposals[+b.dataset.del]; if (!confirm('Remove "' + p.title + '"?')) return; DATA.proposals.splice(+b.dataset.del, 1); delete pending[p.file]; render(); });
+    $('list').querySelectorAll('[data-prev]').forEach((a) => a.onclick = () => savePreview());
+    $('changes').textContent = changes();
+  }
+  $('enabled').onchange = () => { DATA.enabled = $('enabled').checked; $('changes').textContent = changes(); };
+
+  // ---------------------------------------------------------------- checking a GLB: where is it, how big, how heavy
+  function glbInfo(buf) {
+    const dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('This is not a GLB file (binary glTF).');
+    const jl = dv.getUint32(12, true), J = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jl)));
+    const mul = (a, b) => { const o = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
+    const trs = (n) => {
+      if (n.matrix) return n.matrix;
+      const [x, y, z, w] = n.rotation || [0, 0, 0, 1], [sx, sy, sz] = n.scale || [1, 1, 1], [tx, ty, tz] = n.translation || [0, 0, 0];
+      return [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0, 2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0, 2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0, tx, ty, tz, 1];
+    };
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]; let tris = 0;
+    const walk = (i, M) => {
+      const n = J.nodes[i], W = mul(M, trs(n));
+      if (n.mesh != null) J.meshes[n.mesh].primitives.forEach((p) => {
+        const a = J.accessors[p.attributes.POSITION]; if (!a || !a.min) return;
+        tris += p.indices != null ? J.accessors[p.indices].count / 3 : a.count / 3;
+        for (let c = 0; c < 8; c++) {
+          const v = [c & 1 ? a.max[0] : a.min[0], c & 2 ? a.max[1] : a.min[1], c & 4 ? a.max[2] : a.min[2]];
+          for (let r = 0; r < 3; r++) { const t = W[r] * v[0] + W[4 + r] * v[1] + W[8 + r] * v[2] + W[12 + r]; mn[r] = Math.min(mn[r], t); mx[r] = Math.max(mx[r], t); }
+        }
+      });
+      (n.children || []).forEach((c) => walk(c, W));
+    };
+    const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    (J.scenes?.[J.scene || 0]?.nodes || J.nodes.map((_, i) => i)).forEach((i) => walk(i, I));
+    return { mn, mx, tris: Math.round(tris), bytes: buf.byteLength };
+  }
+  function placement(info, s) {
+    const c = [(info.mn[0] + info.mx[0]) / 2, (info.mn[1] + info.mx[1]) / 2, (info.mn[2] + info.mx[2]) / 2], t = s.target;
+    const d = Math.hypot(c[0] - t[0], c[2] - t[2]), size = [info.mx[0] - info.mn[0], info.mx[1] - info.mn[1], info.mx[2] - info.mn[2]];
+    const L = [];
+    if (Math.hypot(c[0], c[2]) < 600) L.push(['warn', 'It sits near the origin of the file, not on the borough grid: it was probably moved before export (or not modelled on the site kit). It will not appear on the site.']);
+    else if (d > 300) L.push(['warn', `It is ${Math.round(d)} m from the scan of ${s.title}: wrong site, or moved before export.`]);
+    else L.push(['ok', `On the site: ${Math.round(d)} m from the middle of the scan of ${s.title}, base at ${info.mn[1].toFixed(1)} m OD.`]);
+    if (Math.max(...size) > 400) L.push(['warn', `It is ${Math.round(Math.max(...size))} m across: check it was exported in metres and without the site kit.`]);
+    else if (Math.max(...size) < 2) L.push(['warn', `It is only ${Math.max(...size).toFixed(2)} m across: it may have been exported in the wrong units.`]);
+    else L.push(['ok', `Size ${size.map((v) => v.toFixed(0)).join(' × ')} m (W × H × D).`]);
+    L.push([info.tris > 500000 ? 'warn' : 'ok', `${info.tris.toLocaleString('en-IE')} triangles${info.tris > 500000 ? ': heavy for the headsets, ask for a lighter export' : ''}, ${(info.bytes / 1048576).toFixed(1)} MB.`]);
+    if (info.bytes > 25 * 1048576) L.push(['warn', 'Over 25 MB: too big to publish from this page. Add it to proposals/models/ with GitHub Desktop.']);
+    return L;
+  }
+
+  let staged = null;
+  async function checkFile() {
+    const f = $('nFile').files[0]; staged = null; $('add').disabled = true; $('nCheck').innerHTML = '';
+    if (!f) return;
+    try {
+      const buf = await f.arrayBuffer(), info = glbInfo(buf), s = DATA.sites.find((x) => x.id === $('nSite').value) || DATA.sites[0];
+      if (!s) throw new Error('There are no sites to place it on.');
+      // guess the site from where the model is
+      const best = DATA.sites.map((x) => [x, Math.hypot((info.mn[0] + info.mx[0]) / 2 - x.target[0], (info.mn[2] + info.mx[2]) / 2 - x.target[2])]).sort((a, b) => a[1] - b[1])[0];
+      if (best && best[1] < 300) $('nSite').value = best[0].id;
+      const site = DATA.sites.find((x) => x.id === $('nSite').value);
+      const L = placement(info, site);
+      $('nCheck').innerHTML = L.map(([c, t]) => `<div class="${c}">${c === 'ok' ? '✓' : '⚠'} ${esc(t)}</div>`).join('');
+      if (!$('nTitle').value) $('nTitle').value = f.name.replace(/\.glb$/i, '').replace(/[_-]+/g, ' ');
+      staged = { name: f.name, bytes: new Uint8Array(buf), info };
+      $('add').disabled = info.bytes > 25 * 1048576;
+    } catch (e) { $('nCheck').innerHTML = `<div class="warn">⚠ ${esc(e.message)}</div>`; }
+  }
+  $('nFile').onchange = checkFile; $('nSite').onchange = () => { if (staged) checkFile(); };
+  $('add').onclick = () => {
+    if (!staged) return;
+    const site = $('nSite').value, safe = staged.name.replace(/[^A-Za-z0-9._-]+/g, '_'), file = `models/${site}/${safe}`;
+    if (DATA.proposals.some((p) => p.file === file) && !confirm('A proposal with this file name is already listed. Replace its model?')) return;
+    const url = URL.createObjectURL(new Blob([staged.bytes], { type: 'model/gltf-binary' }));
+    pending[file] = { bytes: staged.bytes, url };
+    const p = { site, title: $('nTitle').value.trim() || safe, student: $('nStudent').value.trim(), consent: $('nConsent').checked, year: $('nYear').value.trim(), file, notes: $('nNotes').value.trim() };
+    const k = DATA.proposals.findIndex((x) => x.file === file); if (k >= 0) DATA.proposals[k] = p; else DATA.proposals.push(p);
+    ['nTitle', 'nStudent', 'nYear', 'nNotes'].forEach((id) => { $(id).value = ''; }); $('nConsent').checked = false; $('nFile').value = ''; $('nCheck').innerHTML = ''; staged = null; $('add').disabled = true;
+    render(); status('Added to the list. Preview it, then publish.', 'ok');
+  };
+
+  // ---------------------------------------------------------------- preview, download, publish
+  function savePreview() {
+    const d = JSON.parse(JSON.stringify(DATA)); d.proposals.forEach((p) => { if (pending[p.file]) p.blob = pending[p.file].url; });
+    store('proposals-preview', JSON.stringify(d));
+  }
+  $('preview').onclick = () => { savePreview(); window.open('./?preview=1', 'proposals-preview'); };
+  $('download').onclick = () => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(clean(), null, 1) + '\n'], { type: 'application/json' })); a.download = 'proposals.json'; a.click();
+    status(Object.keys(pending).length ? 'Downloaded. Upload it to the proposals folder, and the new GLB files to proposals/models/<site>/.' : 'Downloaded. Upload it to the proposals folder on GitHub.');
+  };
+  $('reload').onclick = () => { if (!Object.keys(pending).length || confirm('Drop the changes that are not yet published?')) load().then(() => status('Showing the published list.')); };
+  async function put(path, bytes, message) {
+    const r0 = await fetch(api(path) + '?ref=' + encodeURIComponent(gh().branch), { headers: H(), cache: 'no-store' }), sha = r0.ok ? (await r0.json()).sha : undefined;
+    const r = await fetch(api(path), { method: 'PUT', headers: H(), body: JSON.stringify(Object.assign({ message, content: b64(bytes), branch: gh().branch }, sha ? { sha } : {})) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(r.status === 401 ? 'GitHub did not accept the token.' : r.status === 403 || r.status === 404 ? 'The token cannot write to ' + gh().repo + ' (it needs Contents: read and write).' : (j.message || 'GitHub said ' + r.status)); }
+  }
+  $('publish').onclick = async () => {
+    if (!gh().token) { status('Add a GitHub token under GitHub connection first, or use Download.', 'warn'); document.querySelector('details').open = true; return; }
+    $('publish').disabled = true;
+    try {
+      const files = Object.entries(pending).filter(([f]) => DATA.proposals.some((p) => p.file === f));
+      for (const [i, [f, v]] of files.entries()) { status(`Uploading model ${i + 1} of ${files.length} (${(v.bytes.length / 1048576).toFixed(1)} MB)…`); await put('proposals/' + f, v.bytes, 'Add proposal model ' + f + ' via proposals admin'); }
+      status('Publishing the list…');
+      await put(PATH, new TextEncoder().encode(JSON.stringify(clean(), null, 1) + '\n'), 'Update proposals via proposals admin');
+      for (const k of Object.keys(pending)) delete pending[k];
+      LIVE = JSON.stringify(clean()); store('proposals-preview', null); render();
+      status('Published ✓  GitHub Pages updates the live site within a minute or two.', 'ok');
+    } catch (e) { status('Not published: ' + e.message, 'warn'); }
+    $('publish').disabled = false;
+  };
+  window.addEventListener('beforeunload', (e) => { if (Object.keys(pending).length) { e.preventDefault(); e.returnValue = ''; } });
+
+  await load();
+})().catch((e) => { console.error(e); document.getElementById('status').textContent = 'The admin page could not start: ' + e.message; });
+</script>
+</body>
+</html>

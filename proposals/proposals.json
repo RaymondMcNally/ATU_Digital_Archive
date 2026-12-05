@@ -1,0 +1,54 @@
+{
+ "enabled": false,
+ "note": "Beta. Proposals are GLB files modelled on the Sligo Site Models 3D site kit, in the borough grid: x = ITM E - 567100.1, y = m OD (Malin Head), z = -(ITM N - 833788.2).",
+ "sites": [
+  {
+   "id": "the-mall",
+   "title": "The Mall, Sligo",
+   "scan": "architecture/the-mall/lod-meta.json",
+   "cleared": null,
+   "credit": "drone capture, Ray McNally, 2026",
+   "transform": {
+    "position": [
+     2303.576639096968,
+     11.256095609593011,
+     -2304.745986031925
+    ],
+    "rotation": [
+     0.9999039665402315,
+     0.005406653007184654,
+     0.006525987670841997,
+     -0.010965276343607626
+    ],
+    "scale": 0.9997230657194227
+   },
+   "fit": {
+    "method": "roofs and ground matched to Tailte Éireann footprints and the OPW 2 m DTM",
+    "ground_median_error_m": 0.26
+   },
+   "target": [
+    2290,
+    13,
+    -2318
+   ],
+   "distance": 150,
+   "stand": [
+    2262,
+    10.5,
+    -2300
+   ],
+   "tableScale": 250
+  }
+ ],
+ "proposals": [
+  {
+   "site": "the-mall",
+   "title": "Test proposal (delete me)",
+   "student": "Archive Test",
+   "consent": true,
+   "year": "2026/27",
+   "file": "models/the-mall/Test_Proposal_The_Mall.glb",
+   "notes": "A three-storey block with a corner tower and a timber pavilion on the car park, to check that proposals land in the right place."
+  }
+ ]
+}
