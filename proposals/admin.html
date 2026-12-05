@@ -148,7 +148,7 @@
        <td><input type="text" data-i="${i}" data-k="year" value="${esc(p.year)}" style="width:80px"></td>
        <td><input type="checkbox" data-i="${i}" data-k="consent"${p.consent ? ' checked' : ''}></td>
        <td><code>${esc(p.file.split('/').pop())}</code>${pending[p.file] ? '<br><span class="warn">not yet published</span>' : ''}</td>
-       <td><a class="btn sm" href="./?preview=1&proposal=${encodeURIComponent(p.file.split('/').pop())}" target="_blank" data-prev>View</a> <button class="btn sm" data-del="${i}">Remove</button></td></tr>
+       <td><a class="btn sm" href="./?preview=1&draft=1&proposal=${encodeURIComponent(p.file.split('/').pop())}" target="_blank" data-prev>View</a> <button class="btn sm" data-del="${i}">Remove</button></td></tr>
        <tr><td colspan="7"><textarea data-i="${i}" data-k="notes" placeholder="About the proposal (public)">${esc(p.notes)}</textarea></td></tr>`).join('') + '</table>' : '<p class="note">No proposals yet.</p>';
     $('list').querySelectorAll('[data-k]').forEach((el) => el.oninput = el.onchange = () => { DATA.proposals[+el.dataset.i][el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; $('changes').textContent = changes(); });
     $('list').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { const p = DATA.proposals[+b.dataset.del]; if (!confirm('Remove "' + p.title + '"?')) return; DATA.proposals.splice(+b.dataset.del, 1); delete pending[p.file]; render(); });
@@ -236,7 +236,7 @@
     const d = JSON.parse(JSON.stringify(DATA)); d.proposals.forEach((p) => { if (pending[p.file]) p.blob = pending[p.file].url; });
     store('proposals-preview', JSON.stringify(d));
   }
-  $('preview').onclick = () => { savePreview(); window.open('./?preview=1', 'proposals-preview'); };
+  $('preview').onclick = () => { savePreview(); window.open('./?preview=1&draft=1', 'proposals-preview'); };
   $('download').onclick = () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(clean(), null, 1) + '\n'], { type: 'application/json' })); a.download = 'proposals.json'; a.click();
     status(Object.keys(pending).length ? 'Downloaded. Upload it to the proposals folder, and the new GLB files to proposals/models/<site>/.' : 'Downloaded. Upload it to the proposals folder on GitHub.');
