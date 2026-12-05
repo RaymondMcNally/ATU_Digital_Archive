@@ -38,6 +38,43 @@
     -2300
    ],
    "tableScale": 250
+  },
+  {
+   "id": "sligo-docks",
+   "title": "Sligo Docks",
+   "scan": "architecture/sligo-docks/lod-meta.json",
+   "cleared": null,
+   "credit": "Sligo Docks Site 2026, CRUTH (CC BY 4.0)",
+   "transform": {
+    "position": [
+     1633.5494845869202,
+     53.88616952956247,
+     -2541.809663846694
+    ],
+    "rotation": [
+     0.9999909700234609,
+     0.00415173471668203,
+     0.0008263103694318684,
+     -0.00037440827094721525
+    ],
+    "scale": 1.0007533229873586
+   },
+   "fit": {
+    "method": "roofs and ground matched to Tailte Éireann footprints and the OPW 2 m DTM",
+    "ground_median_error_m": 0.16
+   },
+   "target": [
+    1665,
+    4,
+    -2585
+   ],
+   "distance": 260,
+   "stand": [
+    1712,
+    3.7,
+    -2552
+   ],
+   "tableScale": 400
   }
  ],
  "proposals": [
