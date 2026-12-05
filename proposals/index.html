@@ -154,6 +154,7 @@ function loadProposal(p) {
       const k = table.getLocalScale().x || 1;
       e.offSite = first ? null : Math.hypot(c.x - t.x, c.z - t.z) / k;
       e.size = first ? null : box.halfExtents.clone().mulScalar(2);
+      e.center = first ? null : borough.getWorldTransform().clone().invert().transformPoint(box.center);   // in borough metres
       loaded[p.file] = e; resolve(e);
     });
     app.assets.load(asset);
@@ -183,6 +184,11 @@ async function choose(p) {
   const e = await loadProposal(p);
   if (current !== p) return;
   setMode('proposed');
+  // look at the proposal itself (it may sit away from the site's centre)
+  if (e?.center && !app.xr.active) {
+    const w = borough.getWorldTransform().transformPoint(e.center);
+    orbit.pan.copy(w); orbit.dist = Math.min(site.distance || 140, Math.max(60, (e.size ? Math.max(e.size.x, e.size.z) : 40) * 2.4));
+  }
   const off = e?.offSite;
   $('info').hidden = false;
   $('info').innerHTML = `<b>${esc(p.title)}</b><br>${esc(maskName(p.student, p.consent))}${p.year ? ' · ' + esc(p.year) : ''}` +
@@ -271,7 +277,7 @@ $('ar').onclick = () => startXR(pc.XRTYPE_AR);
 app.xr.on('start', () => {
   $('panel').hidden = true; rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0);
   if (xrKind === pc.XRTYPE_VR) {                      // full size, standing at the site's street-level viewpoint
-    const s = site.stand || [site.target[0], site.target[1], site.target[2] + 30];
+    const s = (mode === 'proposed' && current && current.stand) || site.stand || [site.target[0], site.target[1], site.target[2] + 30];
     world.setLocalPosition(-s[0], -s[1], -s[2]); table.setLocalScale(1, 1, 1); table.setPosition(0, 0, 0);
   } else {                                            // tabletop: the site about a metre across, 80 cm high, 1 m in front
     const k = 1 / (site.tableScale || 250);
