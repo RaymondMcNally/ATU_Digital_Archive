@@ -95,6 +95,20 @@
    "year": "2023",
    "file": "models/sligo-docks/Lynns_Dock_Permitted_Scheme.glb",
    "notes": "Model, not student work. Built from the planning drawings (PL-002 to PL-400, Dec 2023): 8-storey corner block, 5-storey apartments and retail units along the quay, two 2-storey rear blocks (pitched roofs shown flat), ground floor FFL 3.75 m OD. Windows, floor bands, shopfronts and balconies on the quay and junction sides are indicative, not measured. Placed from the site layout plan, fitted to the neighbouring buildings."
+  },
+  {
+   "site": "the-mall",
+   "title": "Planning application: 24 apartments behind The Mall terrace (live application)",
+   "student": "Rhatigan Architects (planning drawings)",
+   "consent": true,
+   "year": "2026",
+   "file": "models/the-mall/The_Mall_McEniff_Application.glb",
+   "notes": "Model, not student work. Live planning application (drawings received by Sligo County Council 3 Nov 2026; Rhatigan Architects job 25110). Built from the planning drawings: the existing three-storey frontage to The Mall (ridges 108.09 to 109.76 on the drawings' datum) and five three-storey rear wings with pitched roofs. Drawing levels converted to metres OD by -89.0 m, from the ground model at the street (about 0.5 m uncertainty). Placed from the first and second floor plans along the existing frontage. Windows and balconies are indicative, not measured.",
+   "stand": [
+    2292,
+    10.6,
+    -2289
+   ]
   }
  ]
 }
