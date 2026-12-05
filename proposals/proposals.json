@@ -1,5 +1,5 @@
 {
- "enabled": false,
+ "enabled": true,
  "note": "Beta. Proposals are GLB files modelled on the Sligo Site Models 3D site kit, in the borough grid: x = ITM E - 567100.1, y = m OD (Malin Head), z = -(ITM N - 833788.2).",
  "sites": [
   {
@@ -78,15 +78,6 @@
   }
  ],
  "proposals": [
-  {
-   "site": "the-mall",
-   "title": "Test proposal (delete me)",
-   "student": "Archive Test",
-   "consent": true,
-   "year": "2026/27",
-   "file": "models/the-mall/Test_Proposal_The_Mall.glb",
-   "notes": "A three-storey block with a corner tower and a timber pavilion on the car park, to check that proposals land in the right place."
-  },
   {
    "site": "sligo-docks",
    "title": "Permitted scheme: apartments and retail units, Lynn's Dock",
