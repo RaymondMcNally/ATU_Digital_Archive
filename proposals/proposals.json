@@ -75,6 +75,43 @@
     -2552
    ],
    "tableScale": 400
+  },
+  {
+   "id": "student-union",
+   "title": "Manorhamilton Road / Ash Lane",
+   "scan": "architecture/student-union/lod-meta.json",
+   "cleared": null,
+   "credit": "Student Union scan, ATU Design Archive",
+   "transform": {
+    "position": [
+     3080.5717208031547,
+     40.44704371787476,
+     -2723.716294500129
+    ],
+    "rotation": [
+     0.9999814939974675,
+     0.00011998721177760346,
+     -0.005962934190789893,
+     -0.0012002839238921866
+    ],
+    "scale": 0.9913812083048321
+   },
+   "fit": {
+    "method": "roofs and ground matched to Tailte Éireann footprints and the OPW 2 m DTM",
+    "ground_median_error_m": 0.1
+   },
+   "target": [
+    3072,
+    8,
+    -2750
+   ],
+   "distance": 170,
+   "stand": [
+    3036,
+    7.4,
+    -2774
+   ],
+   "tableScale": 250
   }
  ],
  "proposals": [
@@ -99,6 +136,20 @@
     2292,
     10.6,
     -2289
+   ]
+  },
+  {
+   "site": "student-union",
+   "title": "Planning application: SuperValu, Manorhamilton Road",
+   "student": "Vincent Hannon Architects (planning drawings)",
+   "consent": true,
+   "year": "2026",
+   "file": "models/student-union/SuperValu_Manorhamilton_Road.glb",
+   "notes": "Model, not student work. Planning application by Des and Matthew Cosgrove (Vincent Hannon Architects, drawings received by Sligo County Council 28 Aug 2026). Built from the roof plan, site layout and elevations: the existing warehouse retained (ridge +15.70) with a café block (about +16.0), entrance block (+13.70), east retail strip (+13.55), west lean-to (eaves +11.2 rising to +15.0), plant deck (+12.65, screened) and delivery bay (+12.20); ground floor FFL +8.30. Drawing levels are already in metres OD. Placed by matching the retained warehouse to its footprint. Glazing and timber cladding indicative.",
+   "stand": [
+    3036,
+    7.4,
+    -2774
    ]
   }
  ]
