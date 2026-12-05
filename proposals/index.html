@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Proposals (beta) — Design Archive, ATU Sligo</title>
+<link rel="icon" type="image/png" href="../logo.png">
+<!--
+  Proposals (beta): a site scan with students' proposals switched in and out.
+
+  Data: proposals.json in this folder (edited with admin.html).
+  - "enabled": false keeps the page closed to visitors; add ?preview=1 to see it anyway.
+  - sites: each a scan in ../models/ with the transform that puts it on the borough grid.
+  - proposals: each a GLB in models/ modelled on the Sligo Site Models 3D site kit, so it is already in place.
+
+  Borough grid (the same as the site kit's GLB): x = ITM E − 567100.1, y = m OD (Malin Head), z = −(ITM N − 833788.2).
+
+  Controls
+  - Browser: drag to turn, right-drag or Shift+drag to pan, scroll or pinch to zoom.
+  - VR (full size, standing in the street): left stick to walk, right stick to turn; A or X switches
+    Existing / Proposed; B or Y shows the next proposal.
+  - AR (tabletop model): right stick turns the model, left stick up/down scales it; A/X and B/Y as in VR.
+-->
+<style>
+  :root { --paper:#F7F7F5; --ink:#1C1F20; --mute:#63696B; --rule:#D9DBD8; --teal:#2E5E5B; --panel:rgba(247,247,245,.96); --dark:#101213 }
+  @media (prefers-color-scheme: dark) { :root { --paper:#101213; --ink:#ECEDEC; --mute:#9AA0A1; --rule:#2B3133; --teal:#66ABA4; --panel:rgba(16,18,19,.94) } }
+  * { box-sizing: border-box }
+  html, body { margin: 0; height: 100%; background: var(--dark); color: var(--ink); font: 14px/1.45 Inter, system-ui, sans-serif }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab }
+  #c:active { cursor: grabbing }
+  #panel { position: fixed; left: 16px; top: 16px; width: min(360px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+           background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 16px 18px 18px; box-shadow: 0 8px 30px rgba(0,0,0,.25) }
+  h1 { font: 500 19px/1.2 "Space Grotesk", Inter, sans-serif; margin: 0 0 2px }
+  .beta { font: 600 10px/1 Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; background: #e08a5c; color: #fff; padding: 3px 6px; border-radius: 3px; vertical-align: 3px; margin-left: 6px }
+  .sub { color: var(--mute); margin: 0 0 12px; font-size: 13px }
+  label.l { display: block; font-size: 12px; color: var(--mute); margin: 12px 0 4px; text-transform: uppercase; letter-spacing: .06em }
+  select, button { font: inherit; color: inherit }
+  select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--rule); background: transparent }
+  .seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden }
+  .seg button { flex: 1; border: 0; background: transparent; padding: 8px; cursor: pointer }
+  .seg button[aria-pressed=true] { background: var(--teal); color: #fff }
+  .list { display: flex; flex-direction: column; gap: 6px }
+  .list button { text-align: left; border: 1px solid var(--rule); background: transparent; border-radius: 8px; padding: 8px 10px; cursor: pointer }
+  .list button[aria-pressed=true] { border-color: var(--teal); box-shadow: inset 3px 0 0 var(--teal) }
+  .list b { display: block; font-weight: 500 } .list span { color: var(--mute); font-size: 12.5px }
+  .info { margin-top: 12px; font-size: 13px; border-top: 1px solid var(--rule); padding-top: 10px }
+  .info .warn, .warn { color: #b5532f }
+  .row { display: flex; gap: 8px; margin-top: 12px } .row button { flex: 1 }
+  .btn { border: 1px solid var(--teal); background: var(--teal); color: #fff; border-radius: 8px; padding: 8px; cursor: pointer; font-weight: 500 }
+  .btn:disabled { opacity: .4; cursor: default }
+  #status { margin-top: 10px; font-size: 12.5px; color: var(--mute); white-space: pre-line }
+  #banner { margin: 0 0 10px; font-size: 12.5px; background: #f6e7dc; color: #6b3a1f; border-radius: 6px; padding: 6px 9px }
+  #closed { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; background: var(--paper) }
+  #closed h2 { font: 500 26px "Space Grotesk", Inter, sans-serif; margin: 0 0 8px } #closed p { color: var(--mute) }
+  a { color: var(--teal) }
+  details { margin-top: 12px; font-size: 13px; color: var(--mute) } summary { cursor: pointer; color: var(--ink) }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel" hidden>
+  <p id="banner" hidden></p>
+  <h1>Proposals <span class="beta">beta</span></h1>
+  <p class="sub">Students' proposals placed on a 3D scan of the site. <a href="../">Design Archive</a></p>
+  <label class="l" for="site">Site</label>
+  <select id="site"></select>
+  <label class="l">Show</label>
+  <div class="seg" role="group" aria-label="Existing or proposed">
+    <button type="button" id="mExisting" aria-pressed="true">Existing</button>
+    <button type="button" id="mProposed" aria-pressed="false">Proposed</button>
+  </div>
+  <label class="l">Proposals</label>
+  <div class="list" id="list"></div>
+  <div class="info" id="info" hidden></div>
+  <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
+  <div id="status">Loading…</div>
+  <details><summary>Controls</summary>
+    <p><b>Browser:</b> drag to turn, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
+    <p><b>VR:</b> you stand in the street at full size. Left stick to walk, right stick to turn. A or X switches Existing and Proposed; B or Y shows the next proposal.</p>
+    <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. A/X and B/Y as in VR.</p>
+  </details>
+</div>
+<div id="closed"><div><h2>Proposals are in preparation</h2><p>This part of the Design Archive is not open yet.</p><p><a href="../">Back to the Design Archive</a></p></div></div>
+
+<script type="module">
+import * as pc from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs';
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search), PREVIEW = params.has('preview');
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const maskName = (n, ok) => { const w = String(n || '').trim().split(/\s+/); return ok || w.length < 2 ? w.join(' ') : w[0] + ' ' + w[w.length - 1][0] + '.'; };
+const status = (t, warn) => { $('status').textContent = t; $('status').className = warn ? 'warn' : ''; };
+
+// ---------------------------------------------------------------- data (published, or the admin page's unsaved copy in preview)
+let DATA = null;
+try { DATA = await (await fetch('proposals.json?v=' + Date.now(), { cache: 'no-store' })).json(); } catch { }
+if (PREVIEW) { try { const p = JSON.parse(localStorage.getItem('proposals-preview') || 'null'); if (p) DATA = p; } catch { } }
+if (!DATA || (!DATA.enabled && !PREVIEW)) { $('closed').style.display = 'grid'; await new Promise(() => {}); }   // closed: stop here
+$('panel').hidden = false;
+if (PREVIEW || !DATA.enabled) { $('banner').hidden = false; $('banner').textContent = DATA.enabled ? 'Preview of unsaved changes from the admin page.' : 'Preview: this page is switched off for visitors.'; }
+
+// ---------------------------------------------------------------- scene: root → table → world → borough (the grid)
+const app = new pc.Application($('c'), { mouse: new pc.Mouse($('c')), touch: new pc.TouchDevice($('c')), graphicsDeviceOptions: { alpha: true, antialias: true } });
+app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW); app.setCanvasResolution(pc.RESOLUTION_AUTO);
+window.addEventListener('resize', () => app.resizeCanvas());
+app.scene.ambientLight = new pc.Color(0.55, 0.56, 0.58);
+const DESK_BUDGET = 3000000;                          // splats drawn at once in a browser; a headset gets 1 million
+if (app.scene.gsplat) app.scene.gsplat.splatBudget = DESK_BUDGET;
+app.start();
+const rig = new pc.Entity('rig'); app.root.addChild(rig);
+const camera = new pc.Entity('camera');
+const SKY = new pc.Color(0.063, 0.071, 0.075, 1);
+camera.addComponent('camera', { clearColor: SKY, nearClip: 0.1, farClip: 4000, fov: 50 });
+rig.addChild(camera);
+const sun = new pc.Entity('sun'); sun.addComponent('light', { type: 'directional', intensity: 1.1, color: new pc.Color(1, .97, .92) }); sun.setEulerAngles(50, 30, 0); app.root.addChild(sun);
+const table = new pc.Entity('table'); app.root.addChild(table);
+const world = new pc.Entity('world'); table.addChild(world);
+const borough = new pc.Entity('borough'); world.addChild(borough);
+
+let site = null, mode = 'existing', current = null, scanE = null, clearedE = null;
+const loaded = {};                                    // proposal file → entity
+const V3 = (a) => new pc.Vec3(a[0], a[1], a[2]);
+
+function loadScan(path, tr) {
+  return new Promise((resolve) => {
+    const asset = new pc.Asset(path, 'gsplat', { url: '../models/' + path.split('/').map(encodeURIComponent).join('/') });
+    app.assets.add(asset);
+    asset.once('error', (e) => { status('Could not load the site scan: ' + e, true); resolve(null); });
+    asset.ready(() => {
+      const e = new pc.Entity('scan'); e.addComponent('gsplat', { asset });
+      e.setLocalPosition(...tr.position); e.setLocalRotation(...tr.rotation); e.setLocalScale(tr.scale, tr.scale, tr.scale);
+      borough.addChild(e); resolve(e);
+    });
+    app.assets.load(asset);
+  });
+}
+function loadProposal(p) {
+  if (loaded[p.file]) return Promise.resolve(loaded[p.file]);
+  const url = p.blob || (p.file.split('/').map(encodeURIComponent).join('/'));
+  return new Promise((resolve) => {
+    const asset = new pc.Asset(p.file, 'container', { url, filename: p.file.split('/').pop() });
+    app.assets.add(asset);
+    asset.once('error', (e) => { status('Could not load ' + p.file + ': ' + e, true); resolve(null); });
+    asset.ready(() => {
+      const e = asset.resource.instantiateRenderEntity(); e.enabled = false; borough.addChild(e);
+      // how far is the model from its site? (a model moved to the origin before export lands kilometres away)
+      const box = new pc.BoundingBox(); let first = true;
+      e.enabled = true;
+      e.findComponents('render').forEach((r) => r.meshInstances.forEach((mi) => { if (first) { box.copy(mi.aabb); first = false; } else box.add(mi.aabb); }));
+      e.enabled = false;
+      const t = borough.getWorldTransform().transformPoint(V3(site.target)), c = box.center;   // both in world space
+      const k = table.getLocalScale().x || 1;
+      e.offSite = first ? null : Math.hypot(c.x - t.x, c.z - t.z) / k;
+      e.size = first ? null : box.halfExtents.clone().mulScalar(2);
+      loaded[p.file] = e; resolve(e);
+    });
+    app.assets.load(asset);
+  });
+}
+
+// ---------------------------------------------------------------- UI
+const sites = DATA.sites || [];
+$('site').innerHTML = sites.map((s, i) => `<option value="${i}">${esc(s.title)}</option>`).join('');
+$('site').onchange = () => openSite(sites[+$('site').value]);
+function setMode(m) {
+  mode = m;
+  $('mExisting').setAttribute('aria-pressed', m === 'existing'); $('mProposed').setAttribute('aria-pressed', m === 'proposed');
+  apply();
+}
+$('mExisting').onclick = () => setMode('existing');
+$('mProposed').onclick = () => { if (!current) { const first = siteProposals()[0]; if (first) return choose(first); } setMode('proposed'); };
+const siteProposals = () => (DATA.proposals || []).filter((p) => p.site === site?.id);
+function renderList() {
+  const L = siteProposals();
+  $('list').innerHTML = L.length ? L.map((p, i) => `<button type="button" data-i="${i}" aria-pressed="${current === p}"><b>${esc(p.title)}</b><span>${esc(maskName(p.student, p.consent))}${p.year ? ' · ' + esc(p.year) : ''}</span></button>`).join('')
+    : '<p class="sub" style="margin:0">No proposals for this site yet.</p>';
+  $('list').querySelectorAll('button').forEach((b) => b.onclick = () => choose(L[+b.dataset.i]));
+}
+async function choose(p) {
+  current = p; renderList(); status('Loading ' + p.title + ' …');
+  const e = await loadProposal(p);
+  if (current !== p) return;
+  setMode('proposed');
+  const off = e?.offSite;
+  $('info').hidden = false;
+  $('info').innerHTML = `<b>${esc(p.title)}</b><br>${esc(maskName(p.student, p.consent))}${p.year ? ' · ' + esc(p.year) : ''}` +
+    (p.notes ? `<p style="margin:6px 0 0">${esc(p.notes)}</p>` : '') +
+    (off == null ? '' : off > 300 ? `<p class="warn" style="margin:6px 0 0">This model is ${Math.round(off)} m from the site. It was probably moved before it was exported: ask for it again, exported from the site kit without moving it.</p>` : '');
+  status(statusLine());
+}
+function apply() {
+  const showProposal = mode === 'proposed' && current && loaded[current.file];
+  Object.values(loaded).forEach((e) => { e.enabled = false; });
+  if (showProposal) loaded[current.file].enabled = true;
+  if (scanE) scanE.enabled = !(mode === 'proposed' && clearedE);
+  if (clearedE) clearedE.enabled = mode === 'proposed';
+  status(statusLine());
+}
+function statusLine() {
+  if (!site) return '';
+  return `${site.title}: ${mode === 'proposed' && current ? current.title : 'existing site'}.` + (site.credit ? `\nScan: ${site.credit}.` : '');
+}
+
+async function openSite(s) {
+  site = s; current = null; mode = 'existing'; $('info').hidden = true;
+  [scanE, clearedE, ...Object.values(loaded)].forEach((e) => e && e.destroy());
+  for (const k of Object.keys(loaded)) delete loaded[k];
+  scanE = clearedE = null;
+  renderList(); setMode('existing'); placeView();
+  status('Loading the site scan …');
+  scanE = await loadScan(s.scan, s.transform);
+  if (s.cleared) { clearedE = await loadScan(s.cleared, s.transform); if (clearedE) clearedE.enabled = false; }
+  $('vr').disabled = !app.xr.isAvailable(pc.XRTYPE_VR); $('ar').disabled = !app.xr.isAvailable(pc.XRTYPE_AR);
+  apply();
+  const pre = params.get('proposal'); if (pre) { const p = siteProposals().find((x) => x.file.endsWith(pre)); if (p) choose(p); }
+}
+
+// ---------------------------------------------------------------- browser camera: orbit around the site's target
+const orbit = { yaw: 35, pitch: 32, dist: 140, pan: new pc.Vec3() };
+function placeView() {
+  if (!site) return;
+  table.setPosition(0, 0, 0); table.setEulerAngles(0, 0, 0); table.setLocalScale(1, 1, 1);
+  world.setLocalPosition(-site.target[0], -site.target[1], -site.target[2]);
+  orbit.dist = site.distance || 140; orbit.pan.set(0, 0, 0);
+}
+function updateOrbit() {
+  const y = orbit.yaw * Math.PI / 180, p = orbit.pitch * Math.PI / 180, d = orbit.dist;
+  const t = orbit.pan;
+  camera.setPosition(t.x + d * Math.cos(p) * Math.sin(y), t.y + d * Math.sin(p), t.z + d * Math.cos(p) * Math.cos(y));
+  camera.lookAt(t);
+}
+let drag = null;
+const cv = $('c');
+cv.addEventListener('contextmenu', (e) => e.preventDefault());
+cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
+cv.addEventListener('pointerup', () => { drag = null; });
+const pts = new Map();
+cv.addEventListener('pointermove', (e) => {
+  pts.set(e.pointerId, [e.clientX, e.clientY]);
+  if (!drag || app.xr.active) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (pts.size > 1) return;
+  if (drag.pan) {
+    const r = camera.right.clone(), f = camera.forward.clone(); f.y = 0; f.normalize();
+    const k = orbit.dist / 900;
+    orbit.pan.add(r.mulScalar(-dx * k)).add(f.mulScalar(dy * k));
+  } else { orbit.yaw -= dx * 0.3; orbit.pitch = Math.min(85, Math.max(5, orbit.pitch + dy * 0.25)); }
+});
+cv.addEventListener('pointercancel', (e) => pts.delete(e.pointerId));
+cv.addEventListener('pointerup', (e) => pts.delete(e.pointerId));
+cv.addEventListener('wheel', (e) => { e.preventDefault(); orbit.dist = Math.min(1500, Math.max(8, orbit.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+let pinch = 0;
+cv.addEventListener('touchmove', (e) => {
+  if (e.touches.length !== 2) { pinch = 0; return; }
+  const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  if (pinch) orbit.dist = Math.min(1500, Math.max(8, orbit.dist * pinch / d)); pinch = d;
+}, { passive: true });
+
+// ---------------------------------------------------------------- WebXR
+let xrKind = null;
+function startXR(type) {
+  app.scene.gsplat && (app.scene.gsplat.splatBudget = 1000000);       // keep large scans smooth on a headset
+  camera.camera.clearColor = type === pc.XRTYPE_AR ? new pc.Color(0, 0, 0, 0) : SKY;
+  app.xr.start(camera.camera, type, pc.XRSPACE_LOCALFLOOR, { callback: (err) => { if (err) status('Could not start: ' + err.message, true); } });
+  xrKind = type;
+}
+$('vr').onclick = () => startXR(pc.XRTYPE_VR);
+$('ar').onclick = () => startXR(pc.XRTYPE_AR);
+app.xr.on('start', () => {
+  $('panel').hidden = true; rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0);
+  if (xrKind === pc.XRTYPE_VR) {                      // full size, standing at the site's street-level viewpoint
+    const s = site.stand || [site.target[0], site.target[1], site.target[2] + 30];
+    world.setLocalPosition(-s[0], -s[1], -s[2]); table.setLocalScale(1, 1, 1); table.setPosition(0, 0, 0);
+  } else {                                            // tabletop: the site about a metre across, 80 cm high, 1 m in front
+    const k = 1 / (site.tableScale || 250);
+    world.setLocalPosition(-site.target[0], -site.target[1], -site.target[2]);
+    table.setLocalScale(k, k, k); table.setPosition(0, 0.8, -1);
+  }
+});
+app.xr.on('end', () => { $('panel').hidden = false; app.scene.gsplat && (app.scene.gsplat.splatBudget = DESK_BUDGET); camera.camera.clearColor = SKY; placeView(); });
+const wasDown = new Map();
+function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src.id + ':' + i, w = wasDown.get(k); wasDown.set(k, d); return d && !w; }
+let snapReady = true;
+app.on('update', (dt) => {
+  if (!app.xr.active) { updateOrbit(); return; }
+  for (const src of app.xr.input.inputSources) {
+    const gp = src.gamepad; if (!gp) continue;
+    const left = src.handedness === 'left', x = gp.axes[2] || 0, y = gp.axes[3] || 0;
+    if (pressed(src, 4)) { if (mode === 'proposed') setMode('existing'); else $('mProposed').onclick(); }
+    if (pressed(src, 5)) { const L = siteProposals(); if (L.length) choose(L[(L.indexOf(current) + 1) % L.length]); }
+    if (xrKind === pc.XRTYPE_VR) {
+      if (left && Math.hypot(x, y) > 0.2) {           // walk where you are looking
+        const f = camera.forward.clone(); f.y = 0; f.normalize(); const r = camera.right.clone(); r.y = 0; r.normalize();
+        rig.translate(f.mulScalar(-y * 2.5 * dt).add(r.mulScalar(x * 2.5 * dt)));
+      }
+      if (!left) {                                    // snap turn 30° around your head
+        if (Math.abs(x) > 0.7 && snapReady) { snapReady = false; const h = camera.getPosition().clone(); rig.rotateLocal(0, x > 0 ? -30 : 30, 0); const h2 = camera.getPosition(); rig.translate(h.sub(h2)); }
+        if (Math.abs(x) < 0.3) snapReady = true;
+      }
+    } else {
+      if (!left && Math.abs(x) > 0.2) table.rotateLocal(0, -x * 60 * dt, 0);
+      if (left && Math.abs(y) > 0.2) { const s = table.getLocalScale().x * (1 - y * dt); table.setLocalScale(s, s, s); }
+    }
+  }
+});
+
+if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
+else openSite(sites[0]);
+window.__prop = { app, choose, setMode, loaded, get site() { return site; } };
+</script>
+</body>
+</html>

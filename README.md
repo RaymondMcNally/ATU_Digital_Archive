@@ -75,3 +75,17 @@ organised into catalogues. Static site — no backend required.
 - "Start Wall Projectors (Windows).bat" / "(Mac).command" open both projector windows full
   screen. Edit the settings at the top: room code, WIDE or SAME, and each projector's position
   and resolution on the desktop.
+
+## Proposals (beta)
+- proposals/index.html: a site scan with students' proposals switched in and out (Existing /
+  Proposed), in the browser, in VR at full size, or as a tabletop model in AR.
+- proposals/admin.html: the switch that opens the page to visitors (off while in beta), the list
+  of proposals, adding a GLB with an automatic placement check, preview and publish (same GitHub
+  token as the catalogue admin). Closed, the page can still be opened with proposals/?preview=1.
+- Students model on the 3D site kit from Sligo Site Models (also beta) and export GLB without
+  moving it, so every proposal is already in the borough grid:
+  x = ITM E − 567100.1, y = m OD (Malin Head), z = −(ITM N − 833788.2).
+- Sites: each is a scan from models/ with the transform that puts it on that grid. The Mall
+  was fitted to the Tailte Éireann footprints and the OPW 2 m ground model (ground within
+  about 0.26 m). A "cleared" scan (existing buildings removed) can be added per site and
+  is shown when Proposed is on.
