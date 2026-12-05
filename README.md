@@ -86,6 +86,8 @@ organised into catalogues. Static site — no backend required.
   moving it, so every proposal is already in the borough grid:
   x = ITM E − 567100.1, y = m OD (Malin Head), z = −(ITM N − 833788.2).
 - Sites: each is a scan from models/ with the transform that puts it on that grid. The Mall
-  was fitted to the Tailte Éireann footprints and the OPW 2 m ground model (ground within
-  about 0.26 m). A "cleared" scan (existing buildings removed) can be added per site and
+  and Sligo Docks were fitted to the Tailte Éireann footprints and the OPW 2 m ground model
+  (ground within about 0.26 m and 0.16 m). The docks scan (models/architecture/sligo-docks,
+  17 million splats, about 200 MB) streams in levels of detail, so headsets only load what
+  they need. A "cleared" scan (existing buildings removed) can be added per site and
   is shown when Proposed is on.
