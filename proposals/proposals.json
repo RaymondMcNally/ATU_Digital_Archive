@@ -74,7 +74,198 @@
     3.7,
     -2552
    ],
-   "tableScale": 400
+   "tableScale": 400,
+   "sound": {
+    "dir": "sounds/sligo-docks",
+    "credit": "water and footsteps CC0 (lavenderdotpet/cc0-public-domain-sounds); gulls, wind, traffic and harbour air synthesised for the archive",
+    "ground": 3.7,
+    "altitude": [
+     4,
+     80
+    ],
+    "beds": [
+     {
+      "file": "harbour",
+      "gain": [
+       0.45,
+       0.08
+      ]
+     },
+     {
+      "file": "wind",
+      "gain": [
+       0.12,
+       0.5
+      ]
+     }
+    ],
+    "lines": [
+     {
+      "name": "water against the quay",
+      "file": "water",
+      "gain": 1.0,
+      "ref": 5,
+      "points": [
+       [
+        1906,
+        1.5,
+        -2440
+       ],
+       [
+        1844,
+        1.5,
+        -2470
+       ],
+       [
+        1822,
+        1.5,
+        -2500
+       ],
+       [
+        1772,
+        1.5,
+        -2530
+       ],
+       [
+        1744,
+        1.5,
+        -2560
+       ],
+       [
+        1718,
+        1.5,
+        -2590
+       ],
+       [
+        1692,
+        1.5,
+        -2620
+       ],
+       [
+        1676,
+        1.5,
+        -2650
+       ],
+       [
+        1642,
+        1.5,
+        -2680
+       ],
+       [
+        1622,
+        1.5,
+        -2710
+       ],
+       [
+        1592,
+        1.5,
+        -2740
+       ],
+       [
+        1562,
+        1.5,
+        -2770
+       ]
+      ]
+     },
+     {
+      "name": "traffic on Hughes Bridge",
+      "file": "traffic",
+      "gain": 0.7,
+      "ref": 10,
+      "points": [
+       [
+        1700,
+        6,
+        -2568
+       ],
+       [
+        1760,
+        6,
+        -2612
+       ],
+       [
+        1800,
+        6,
+        -2650
+       ],
+       [
+        1840,
+        6,
+        -2690
+       ]
+      ]
+     }
+    ],
+    "calls": {
+     "name": "herring gulls",
+     "files": [
+      "gull_1",
+      "gull_2",
+      "gull_3",
+      "gull_4",
+      "gull_5"
+     ],
+     "gain": 0.9,
+     "ref": 14,
+     "every": [
+      5,
+      14
+     ],
+     "height": [
+      8,
+      35
+     ],
+     "area": [
+      [
+       1600,
+       -2800
+      ],
+      [
+       1680,
+       -2690
+      ],
+      [
+       1760,
+       -2610
+      ],
+      [
+       1840,
+       -2500
+      ],
+      [
+       1900,
+       -2450
+      ],
+      [
+       1920,
+       -2520
+      ],
+      [
+       1860,
+       -2600
+      ],
+      [
+       1780,
+       -2700
+      ],
+      [
+       1760,
+       -2800
+      ]
+     ]
+    },
+    "steps": {
+     "files": [
+      "step_1",
+      "step_2",
+      "step_3",
+      "step_4"
+     ],
+     "gain": 0.35,
+     "stride": 0.75
+    }
+   }
   },
   {
    "id": "student-union",

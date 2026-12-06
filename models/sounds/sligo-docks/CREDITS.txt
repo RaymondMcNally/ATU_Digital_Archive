@@ -1,0 +1,10 @@
+Sligo Docks soundscape (proposals page)
+
+water.*            CC0 1.0 — sfx100v2_loop_water_03 from lavenderdotpet/cc0-public-domain-sounds (converted to mono)
+step_1..4.*        CC0 1.0 — sfx100v2_footstep_01/02 and footstep_wet_01/02, same collection
+gull_1..5.*        synthesised for the Design Archive (herring-gull-like calls), 2026
+wind.*, harbour.*  synthesised for the Design Archive (filtered noise beds), 2026
+traffic.*          synthesised for the Design Archive (cars crossing Hughes Bridge), 2026
+
+Each sound is .ogg (Vorbis, loops cleanly) with an .mp3 fallback for Safari.
+Replace any of them with a recording from the site under the same name and the page picks it up.
