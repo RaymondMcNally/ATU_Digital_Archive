@@ -8,3 +8,4 @@ traffic.*          synthesised for the Design Archive (cars crossing Hughes Brid
 
 Each sound is .ogg (Vorbis, loops cleanly) with an .mp3 fallback for Safari.
 Replace any of them with a recording from the site under the same name and the page picks it up.
+boat.*             synthesised for the Design Archive (diesel engine and hull wash), 2026

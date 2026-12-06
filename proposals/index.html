@@ -33,6 +33,9 @@
   Life (a site's "life" block):
   - cars: splat files cut from the scan (front = −Z, wheels at y = 0), driven along "routes" (borough x, y, z) at "speed": [min, max] m/s,
     each waiting "gap": [min, max] seconds before its next run. One car per file.
+  - boats: two splat files cut from the scan (bow = −Z, waterline at y = 0) at "level". One comes in along "in" ([x, z] points) and
+    berths at "berth"; the other leaves along "out" "delay" seconds earlier. After "wait" seconds at the berth they swap.
+    The water draws a wake behind each moving boat.
   - gulls: "count" birds circling over the sound's calls area, "height" and "radius" in metres; their calls come from them.
   - water: a moving water surface at "level" m OD, for where the scan's water is thin or missing. "file" is a mask image, one pixel
     per "cell" metres from (x0, z0), rows north to south: 0 = land, 1–255 = water (its distance from the shore, 255 = 24 m+).
@@ -321,7 +324,7 @@ function panner(ref) {
   return new PannerNode(snd.ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: ref || 6, rolloffFactor: 1, maxDistance: 10000 });
 }
 function teardown() {
-  life.cars.forEach((c) => carVoice(c, false));
+  life.cars.forEach((c) => carVoice(c, false)); life.boats?.list.forEach((b) => carVoice(b, false, 'boats'));
   snd.srcs.forEach((n) => { try { n.stop(); } catch { } n.disconnect(); });
   [...snd.beds, ...snd.lines].forEach((x) => x.g.disconnect());
   snd.srcs = []; snd.beds = []; snd.lines = []; snd.calls = null; snd.steps = []; snd.ready = false; snd.built = null;
@@ -332,7 +335,7 @@ async function buildSound(s) {
   const [bed, line, call, step] = await Promise.all([
     Promise.all((S.beds || []).map((b) => loadBuf(dir, b.file))), Promise.all((S.lines || []).map((l) => loadBuf(dir, l.file))),
     Promise.all((S.calls?.files || []).map((f) => loadBuf(dir, f))), Promise.all((S.steps?.files || []).map((f) => loadBuf(dir, f)))]);
-  const carBuf = S.cars ? await loadBuf(dir, S.cars.file) : null;
+  const carBuf = S.cars ? await loadBuf(dir, S.cars.file) : null, boatBuf = S.boats ? await loadBuf(dir, S.boats.file) : null;
   if (snd.built !== s) return;                         // the site changed while loading
   (S.beds || []).forEach((b, i) => { if (!bed[i]) return; const g = new GainNode(ctx, { gain: 0 }); g.connect(snd.master); loop(bed[i], g); snd.beds.push({ g, gain: b.gain }); });
   (S.lines || []).forEach((l, i) => {
@@ -340,7 +343,7 @@ async function buildSound(s) {
     p.connect(g).connect(snd.master); loop(line[i], p); snd.lines.push({ g, p, pts: l.points });
   });
   if (S.calls) snd.calls = { ...S.calls, bufs: call.filter(Boolean) };
-  snd.steps = step.filter(Boolean); snd.carBuf = carBuf;
+  snd.steps = step.filter(Boolean); snd.carBuf = carBuf; snd.boatBuf = boatBuf;
   snd.nextCall = ctx.currentTime + 2; snd.ready = true;
 }
 function soundStart() {
@@ -430,6 +433,10 @@ function soundUpdate(dt) {
   // line sources sit at the nearest point of their line
   snd.lines.forEach((l) => { const q = nearestOnLine(l.pts, _lp); setPos(l.p, q[0], q[1], q[2], t); });
   life.cars.forEach((c) => { carVoice(c, c.on && !!snd.carBuf); if (c.voice) { const q = c.e.getLocalPosition(); setPos(c.voice.p, q.x, q.y + 0.5, q.z, t); } });
+  life.boats?.list.forEach((b) => {                    // a boat's engine runs while it moves, and idles quietly at the berth
+    carVoice(b, b.e.enabled && !!snd.boatBuf, 'boats');
+    if (b.voice) { const q = b.e.getLocalPosition(); setPos(b.voice.p, q.x, q.y + 0.6, q.z, t); b.voice.g.gain.setTargetAtTime((S.boats.gain ?? 0.9) * (b.state === 'docked' ? 0.15 : 1), t, 0.8); b.voice.n.playbackRate.setTargetAtTime(0.7 + 0.3 * Math.min(1, b.v / 3), t, 0.5); }
+  });
   if (snd.calls?.bufs.length && t >= snd.nextCall) { gullCall(t + 0.05); snd.nextCall = t + rnd(...(snd.calls.every || [6, 14])); }
   // footsteps only while walking in VR (the rig moves when you glide or teleport)
   if (app.xr.active && xrKind === pc.XRTYPE_VR && S.steps) {
@@ -445,12 +452,13 @@ function soundUpdate(dt) {
 }
 
 // ---------------------------------------------------------------- life: cars cut from the scan, gulls over the water
-const life = { site: null, cars: [], gulls: [], ents: [], water: null, waterOn: true };
-function teardownLife() { life.cars.forEach((c) => carVoice(c, false)); life.ents.forEach((e) => e.destroy()); life.cars = []; life.gulls = []; life.ents = []; life.site = null; life.water = null; }
-function carVoice(c, on) {                             // a car's own engine and tyre loop, which follows it
+const life = { site: null, cars: [], gulls: [], boats: null, ents: [], water: null, waterOn: true };
+function teardownLife() { life.cars.forEach((c) => carVoice(c, false)); life.boats?.list.forEach((b) => carVoice(b, false, 'boats')); life.boats = null; life.ents.forEach((e) => e.destroy()); life.cars = []; life.gulls = []; life.ents = []; life.site = null; life.water = null; }
+function carVoice(c, on, kind = 'cars') {              // a car's (or boat's) own engine loop, which follows it
   if (on && !c.voice && snd.ctx) {
-    const S = site.sound.cars, n = new AudioBufferSourceNode(snd.ctx, { buffer: snd.carBuf, loop: true, playbackRate: c.v / 11 }), p = panner(S.ref), g = new GainNode(snd.ctx, { gain: S.gain ?? 0.8 });
-    n.connect(p).connect(g).connect(snd.master); n.start(0, Math.random() * snd.carBuf.duration); c.voice = { n, p, g };
+    const S = site.sound[kind], buf = kind === 'cars' ? snd.carBuf : snd.boatBuf;
+    const n = new AudioBufferSourceNode(snd.ctx, { buffer: buf, loop: true, playbackRate: kind === 'cars' ? c.v / 11 : 1 }), p = panner(S.ref), g = new GainNode(snd.ctx, { gain: S.gain ?? 0.8 });
+    n.connect(p).connect(g).connect(snd.master); n.start(0, Math.random() * buf.duration); c.voice = { n, p, g };
   } else if (!on && c.voice) { try { c.voice.n.stop(); } catch { } c.voice.g.disconnect(); c.voice = null; }
 }
 function route(pts) {                                  // a polyline with distances along it
@@ -502,11 +510,77 @@ async function buildLife(s) {
     });
   }
   if (A.water) buildWater(s, A.water);
+  if (A.boats) {
+    const B = A.boats;
+    const assets = await Promise.all(B.files.map((f) => new Promise((res) => {
+      const a = new pc.Asset(f, 'gsplat', { url: '../models/' + B.dir.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(f) });
+      app.assets.add(a); a.once('error', () => res(null)); a.ready(() => res(a)); app.assets.load(a);
+    })));
+    if (life.site !== s || assets.some((a) => !a)) return;
+    const list = assets.map((asset, i) => {
+      const e = new pc.Entity('boat'); e.addComponent('gsplat', { asset }); e.enabled = false; borough.addChild(e); life.ents.push(e);
+      return { e, state: 'hidden', r: null, s: 0, v: 0, phase: rnd(0, 6.3), yaw: 0 };
+    });
+    life.boats = { cfg: B, list, inR: route(smoothPath(B.in)), outR: route(smoothPath(B.out)), timer: 0, docked: list[0] };
+    placeDocked(list[0]); list[0].timer = rnd(5, 12);   // one waits at the berth to start with
+  }
+}
+function smoothPath(pts, step = 2) {                   // [x, z] points → a smooth [x, 0, z] polyline (Catmull-Rom)
+  const P = [pts[0], ...pts, pts[pts.length - 1]], out = [];
+  for (let i = 1; i < P.length - 2; i++) for (let k = 0; k < 8; k++) {
+    const u = k / 8, u2 = u * u, u3 = u2 * u, f = (j) => 0.5 * (2 * P[i][j] + (-P[i - 1][j] + P[i + 1][j]) * u + (2 * P[i - 1][j] - 5 * P[i][j] + 4 * P[i + 1][j] - P[i + 2][j]) * u2 + (-P[i - 1][j] + 3 * P[i][j] - 3 * P[i + 1][j] + P[i + 2][j]) * u3);
+    out.push([f(0), 0, f(1)]);
+  }
+  const last = pts[pts.length - 1]; out.push([last[0], 0, last[1]]); return out;
+}
+function placeDocked(b) {
+  const R = life.boats.inR; b.state = 'docked'; b.r = R; b.s = R.len; b.v = 0; b.e.enabled = true;
 }
 const _cp = new pc.Vec3(), _ca = new pc.Vec3(), _cb = new pc.Vec3();
 function lifeUpdate(dt) {
   if (!life.site || life.site !== site) return;
   if (waterMat && life.water?.enabled) waterMat.setParameter('uTime', (performance.now() / 1000) % 3600);
+  // boats: one leaves the berth for the sea, the other comes in from the bay and takes its place
+  const BT = life.boats;
+  if (BT) {
+    const B = BT.cfg, cruise = B.speed || 3.5, acc = 0.18, t = performance.now() / 1000;
+    for (const b of BT.list) {
+      if (b.state === 'docked') {
+        if ((b.timer -= dt) <= 0 && BT.list.every((o) => o === b || o.state === 'hidden')) {
+          b.state = 'out'; b.r = BT.outR; b.s = 0;                                            // cast off
+          const o = BT.list.find((x) => x !== b); o.state = 'waiting'; o.timer = B.delay ?? 25;
+        }
+      } else if (b.state === 'waiting') {
+        if ((b.timer -= dt) <= 0) { b.state = 'in'; b.r = BT.inR; b.s = 0; b.v = cruise; b.e.enabled = true; }
+      } else if (b.state === 'in' || b.state === 'out') {
+        const left = b.r.len - b.s;
+        b.v = b.state === 'in' ? Math.max(0.35, Math.min(cruise, Math.sqrt(2 * acc * left)))       // slow down to berth
+          : Math.min(cruise, 0.4 + Math.sqrt(2 * acc * b.s));                                     // gather way leaving
+        b.s += b.v * dt; b.e.enabled = true;
+        if (b.s >= b.r.len) {
+          if (b.state === 'in') { b.state = 'docked'; b.s = b.r.len; b.v = 0; b.timer = rnd(...(B.wait || [20, 40])); }
+          else { b.state = 'hidden'; b.e.enabled = false; }
+        }
+      }
+      if (!b.e.enabled || !b.r) continue;
+      along(b.r, b.s, _cp); along(b.r, b.s - 4, _ca); along(b.r, b.s + 4, _cb);
+      const dx = _cb.x - _ca.x, dz = _cb.z - _ca.z;
+      if (Math.hypot(dx, dz) > 0.5) b.yaw = Math.atan2(-dx, -dz) * 180 / Math.PI;
+      const bob = Math.sin(t * 1.1 + b.phase) * 0.06 + Math.sin(t * 0.7 + b.phase * 2) * 0.04;
+      b.e.setLocalPosition(_cp.x, (B.level ?? 0.45) + bob, _cp.z);
+      b.e.setLocalEulerAngles(0, b.yaw, 0);
+      b.e.rotateLocal(Math.sin(t * 0.9 + b.phase) * 1.2 + Math.min(b.v, 3) * 0.6, 0, Math.sin(t * 0.75 + b.phase * 1.7) * 2.2);   // pitch (bow up under way) and roll
+      const fadeLen = 30, k = b.state === 'in' ? Math.min(1, b.s / fadeLen) : b.state === 'out' ? Math.min(1, (b.r.len - b.s) / fadeLen) : 1;
+      b.e.setLocalScale(k, k, k);
+    }
+    if (waterMat) {                                     // wakes on the water
+      const w = [];
+      BT.list.forEach((b) => { const q = b.e.getLocalPosition(), a = b.yaw * Math.PI / 180; w.push(q.x, q.z, a, b.e.enabled ? b.v : 0); });
+      while (w.length < 8) w.push(0, 0, 0, 0);
+      waterMat.setParameter('uBoats[0]', w);
+    }
+  }
+
   dt = Math.min(dt, 0.1);
   for (const c of life.cars) {
     if (!c.on) {
@@ -549,6 +623,7 @@ void main() { vec4 w = matrix_model * vec4(aPosition, 1.0); vWorld = w.xyz; vLoc
 const WATER_FS = `
 uniform mat4 matrix_model; uniform vec3 view_position;
 uniform float uTime; uniform vec3 uColour; uniform vec3 uSunDir; uniform vec2 uCentre; uniform vec2 uFade;
+uniform vec4 uBoats[2];   // x, z, heading (radians, as the entity's yaw), speed
 varying vec3 vWorld; varying vec2 vLocal; varying float vShore;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -585,6 +660,19 @@ void main() {
   // a little lighter, livelier water along the quay walls and shore
   float edge = 1.0 - smoothstep(0.0, 0.25, vShore);
   col += edge * 0.12 * (1.0 - smoothstep(0.3, 1.0, px)) * smoothstep(0.55, 0.8, noise(vLocal * 0.7 + uTime * vec2(0.3, -0.2)));
+  // wakes: a V of broken white water spreading behind each moving boat, and churn in its track
+  for (int i = 0; i < 2; i++) {
+    vec4 b = uBoats[i]; float sp = clamp(b.w / 3.0, 0.0, 1.0); if (sp < 0.02) continue;
+    vec2 fwd = vec2(-sin(b.z), -cos(b.z)), side = vec2(fwd.y, -fwd.x), rel = vLocal - b.xy;
+    float back = -dot(rel, fwd) - 3.0, lat = abs(dot(rel, side));
+    if (back < -4.0 || back > 70.0) continue;
+    float spread = max(back, 0.0) * 0.36 + 1.2, width = 0.6 + max(back, 0.0) * 0.06;
+    float arms = exp(-pow((lat - spread) / width, 2.0)) * (1.0 - smoothstep(10.0, 70.0, back));
+    float track = exp(-pow(lat / (1.1 + max(back, 0.0) * 0.04), 2.0)) * (1.0 - smoothstep(0.0, 35.0, back)) * step(-1.0, back);
+    float bow = exp(-pow(length(rel + fwd * 1.0) / 3.5, 2.0)) * 0.5;
+    float broken = smoothstep(0.35, 0.75, noise(vLocal * 1.3 + uTime * 0.6));
+    col = mix(col, vec3(0.86, 0.89, 0.9), clamp((arms * 0.7 + track * 0.8 + bow) * sp * (0.4 + 0.6 * broken), 0.0, 0.85));
+  }
   gl_FragColor = vec4(col, 1.0);
 }`;
 let waterMat = null;
@@ -616,6 +704,7 @@ async function buildWater(s, W) {
   waterMat.setParameter('uSunDir', [-0.45, 0.5, 0.75]);
   waterMat.setParameter('uCentre', [s.target[0], s.target[2]]);
   waterMat.setParameter('uFade', W.fade || [500, 620]);
+  waterMat.setParameter('uBoats[0]', [0, 0, 0, 0, 0, 0, 0, 0]);
   waterMat.update();
   const e = new pc.Entity('water'); e.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, waterMat)], castShadows: false, receiveShadows: false });
   e.enabled = life.waterOn; borough.addChild(e); life.ents.push(e); life.water = e;
@@ -724,7 +813,7 @@ function startSite() {
 }
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
+window.__prop = { get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
 </script>
 </body>
 </html>
