@@ -19,9 +19,9 @@
   Controls
   - Browser: drag to turn, right-drag or Shift+drag to pan, scroll or pinch to zoom.
   - VR (full size, standing in the street): the viewer's controls (trigger to teleport, left stick to glide,
-    right stick to turn in 45° steps or step up/down); A or X switches
-    Existing / Proposed; B or Y shows the next proposal.
-  - AR (tabletop model): right stick turns the model, left stick up/down scales it; A/X and B/Y as in VR.
+    right stick to turn in 45° steps or step up/down); A switches Existing / Proposed; B or Y shows the next proposal;
+    X opens the headset menu on the left controller (point the right controller at it and pull the trigger).
+  - AR (tabletop model): right stick turns the model, left stick up/down scales it; buttons and menu as in VR.
 
   Sound (sites with a "sound" block, files in ../models/<dir>/ as .ogg with an .mp3 fallback):
   - beds: loops heard everywhere; "gain": [at street level, high up], cross-faded by the height above "ground" over "altitude": [low, high] metres.
@@ -128,8 +128,8 @@
   <div id="status">Loading…</div>
   <details><summary>Controls</summary>
     <p><b>Browser:</b> drag to turn, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
-    <p><b>VR:</b> you stand in the street at full size, with the same controls as the catalogue's viewer: point and pull the trigger to teleport, left stick to glide, right stick left/right to turn, up/down to step up or down. A or X switches Existing and Proposed; B or Y shows the next proposal.</p>
-    <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. A/X and B/Y as in VR.</p>
+    <p><b>VR:</b> you stand in the street at full size, with the same controls as the catalogue's viewer: point and pull the trigger to teleport, left stick to glide, right stick left/right to turn, up/down to step up or down. A switches Existing and Proposed; B or Y shows the next proposal. <b>X</b> opens a menu on your left controller: point the right controller at it and pull the trigger to switch the layers, water, sound and sea level.</p>
+    <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. The buttons and the X menu work as in VR.</p>
     <p><b>Sound</b> (where a site has it): the water, gulls and traffic come from where they are on the site, and the wind grows as you rise above it. Best with headphones. It starts when you enter VR; switch it off first if you'd rather not.</p>
     <p><b>Water</b> (where a site has it): moving water fills in where the scan's river is thin or missing. Switch it off to see the scan's own water.</p>
     <p><b>Site information</b> (where a site has it): underground networks drawn on the ground (sewer flow moves downstream), electricity, and building records from the As Water Arrives town data. The sea-level slider floods everything below that level that the sea can reach. These are illustrations for discussion, not surveys or flood forecasts.</p>
@@ -984,6 +984,104 @@ async function startTour() {
 }
 $('tour').onclick = () => startTour();
 
+// ---------------------------------------------------------------- headset menu: a panel on the left controller (X), used with the right controller's ray
+const VRM = { open: false, panel: null, tex: null, cv: null, rows: [], hover: -1, dirty: true, W: 0.17, H: 0.27, hitting: false };
+function vrRows() {
+  const L = siteProposals(), d = info.data, R = [];
+  R.push({ t: 'title', label: site?.title || 'Proposals' });
+  if (L.length) {
+    R.push({ label: mode === 'proposed' ? 'Showing: Proposed' : 'Showing: Existing', on: mode === 'proposed', act: () => { if (mode === 'proposed') setMode('existing'); else $('mProposed').onclick(); } });
+    if (L.length > 1 || !current) R.push({ label: 'Next proposal', act: () => choose(L[(L.indexOf(current) + 1) % L.length]) });
+  }
+  if (d) for (const [k, n] of [['sewer', 'Sewers'], ['water', 'Water mains'], ['electric', 'Electricity'], ['buildings', 'Buildings']])
+    R.push({ label: n, on: !!info.layers[k], sw: INFO_COL[k], act: () => { info.layers[k] = !info.layers[k]; const c = document.querySelector(`#infoBox [data-l=${k}]`); if (c) c.checked = info.layers[k]; applyInfo(); } });
+  if (d) R.push({ t: 'sea', label: info.level <= 0.46 ? 'Sea level: today' : `Sea level: ${info.level.toFixed(2)} m OD` });
+  if (site?.life?.water) R.push({ label: 'Moving water', on: life.waterOn, act: () => $('water').onclick() });
+  if (site?.sound) R.push({ label: 'Sound', on: snd.on, act: () => (snd.on ? soundStop(true) : soundStart()) });
+  R.push({ label: 'Close menu', act: () => vrMenu(false) });
+  return R;
+}
+function vrDraw() {
+  const W = 512, H = Math.round(512 * VRM.H / VRM.W), c = VRM.cv.getContext('2d');
+  VRM.rows = vrRows(); const n = VRM.rows.length, rh = Math.min(64, (H - 40) / n), y0 = 20;
+  c.fillStyle = '#16191b'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#2E5E5B'; c.lineWidth = 6; c.strokeRect(3, 3, W - 6, H - 6);
+  VRM.rows.forEach((r, i) => {
+    const y = y0 + i * rh; r.y0 = y; r.y1 = y + rh;
+    if (r.t === 'title') { c.fillStyle = '#9AA0A1'; c.font = '500 26px Inter, system-ui, sans-serif'; c.fillText(r.label.toUpperCase(), 26, y + rh * 0.62); return; }
+    const hov = i === VRM.hover;
+    c.fillStyle = hov ? '#2E5E5B' : '#22272a'; c.beginPath(); c.roundRect(16, y + 4, W - 32, rh - 8, 10); c.fill();
+    c.fillStyle = '#ECEDEC'; c.font = '30px Inter, system-ui, sans-serif';
+    if (r.t === 'sea') {                               // − value +
+      c.fillText(r.label, 30, y + rh * 0.64);
+      for (const [bx, ch] of [[W - 140, '−'], [W - 74, '+']]) { c.fillStyle = '#3a4245'; c.beginPath(); c.roundRect(bx, y + 10, 52, rh - 20, 8); c.fill(); c.fillStyle = '#fff'; c.fillText(ch, bx + 16, y + rh * 0.66); }
+      return;
+    }
+    if (r.sw) { c.fillStyle = `rgb(${r.sw.map((v) => Math.round(v * 255)).join(',')})`; c.fillRect(30, y + rh / 2 - 4, 26, 8); }
+    c.fillStyle = '#ECEDEC'; c.fillText(r.label, r.sw ? 70 : 30, y + rh * 0.64);
+    if (r.on != null) {                                // a switch on the right
+      c.fillStyle = r.on ? '#66ABA4' : '#3a4245'; c.beginPath(); c.roundRect(W - 96, y + rh / 2 - 15, 60, 30, 15); c.fill();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(r.on ? W - 51 : W - 81, y + rh / 2, 11, 0, 7); c.fill();
+    }
+  });
+  VRM.tex.upload(); VRM.dirty = false;
+}
+function vrBuild() {
+  VRM.cv = document.createElement('canvas'); VRM.cv.width = 512; VRM.cv.height = Math.round(512 * VRM.H / VRM.W);
+  VRM.tex = new pc.Texture(app.graphicsDevice, { width: VRM.cv.width, height: VRM.cv.height, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_LINEAR, magFilter: pc.FILTER_LINEAR });
+  VRM.tex.setSource(VRM.cv);
+  const m = new pc.StandardMaterial(); m.useLighting = false; m.diffuse = new pc.Color(0, 0, 0); m.emissive = new pc.Color(1, 1, 1); m.emissiveMap = VRM.tex; m.cull = pc.CULLFACE_NONE; m.update();
+  VRM.panel = new pc.Entity('vr-menu'); app.root.addChild(VRM.panel);
+  const q = new pc.Entity(); q.addComponent('render', { type: 'plane', material: m, castShadows: false });
+  q.setLocalEulerAngles(90, 0, 0); q.setLocalScale(VRM.W, 1, VRM.H);   // facing the panel's +Z (towards you)
+  VRM.panel.addChild(q); VRM.panel.enabled = false;
+}
+function vrMenu(open) {
+  if (!VRM.panel) vrBuild();
+  VRM.open = open; VRM.panel.enabled = open; VRM.hover = -1; VRM.dirty = true;
+  if (!open && VRM.hitting) { VRM.hitting = false; navOn(xrKind === pc.XRTYPE_VR); }
+}
+const _mo = new pc.Vec3(), _md = new pc.Vec3(), _mi = new pc.Mat4(), _mh = new pc.Vec3(), _cam = new pc.Vec3();
+function vrMenuUpdate() {
+  if (!VRM.open) return;
+  const srcs = app.xr.input.inputSources, lh = srcs.find((s) => s.handedness === 'left'), rh = srcs.find((s) => s.handedness === 'right');
+  if (lh && lh.grip) {                                 // float above the left controller, turned towards your eyes
+    const p = lh.getPosition(), up = new pc.Vec3(0, 1, 0);
+    VRM.panel.setPosition(p.x, p.y + 0.19, p.z);
+    _cam.copy(camera.getPosition()); VRM.panel.lookAt(_cam, up); VRM.panel.rotateLocal(0, 180, 0);
+  }
+  // the right controller's ray: hover and click
+  let hov = -1, hit = false;
+  const trig = rh?.gamepad ? pressed(rh, 0) : false;    // read every frame, so a trigger held from elsewhere doesn't click
+  if (rh) {
+    _mo.copy(rh.getOrigin()); _md.copy(rh.getDirection());
+    _mi.copy(VRM.panel.getWorldTransform()).invert(); _mi.transformPoint(_mo, _mo); _mi.transformVector(_md, _md);
+    if (Math.abs(_md.z) > 1e-4) {
+      const t = -_mo.z / _md.z;
+      if (t > 0) {
+        const x = _mo.x + _md.x * t, y = _mo.y + _md.y * t;
+        if (Math.abs(x) <= VRM.W / 2 && Math.abs(y) <= VRM.H / 2) {
+          hit = true; const H = VRM.cv.height, py = (0.5 - y / VRM.H) * H, px = (x / VRM.W + 0.5) * 512;
+          hov = VRM.rows.findIndex((r) => r.t !== 'title' && py >= r.y0 && py < r.y1);
+          VRM.panel.getWorldTransform().transformPoint(_mh.set(x, y, 0), _mh);
+          app.drawLine(rh.getOrigin(), _mh, new pc.Color(0.4, 0.8, 0.78));
+          if (hov >= 0 && trig) {
+            const r = VRM.rows[hov];
+            if (r.t === 'sea') { const v = Math.min(6, Math.max(0.45, info.level + (px > 512 - 84 ? 0.25 : px > 512 - 150 ? -0.25 : 0))); $('sea').value = v; $('sea').oninput(); info.level = v; }
+            else r.act?.();
+            VRM.dirty = true;
+          }
+        }
+      }
+    }
+  }
+  // while the ray is on the menu, the trigger doesn't teleport
+  if (hit !== VRM.hitting) { VRM.hitting = hit; nav.enableTeleport = !hit && xrKind === pc.XRTYPE_VR; }
+  if (hov !== VRM.hover) { VRM.hover = hov; VRM.dirty = true; }
+  if (VRM.dirty) vrDraw();
+}
+app.xr.on('end', () => { if (VRM.panel) vrMenu(false); });
+
 // ---------------------------------------------------------------- WebXR
 let xrKind = null;
 function startXR(type) {
@@ -1013,11 +1111,15 @@ function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src
 app.on('update', (dt) => {
   lifeUpdate(dt); soundUpdate(dt);
   if (!app.xr.active) { flightUpdate(dt); updateOrbit(); return; }
+  vrMenuUpdate();
   for (const src of app.xr.input.inputSources) {
     const gp = src.gamepad; if (!gp) continue;
     const left = src.handedness === 'left', x = gp.axes[2] || 0, y = gp.axes[3] || 0;
-    if (pressed(src, 4)) { if (mode === 'proposed') setMode('existing'); else $('mProposed').onclick(); }
-    if (pressed(src, 5)) { const L = siteProposals(); if (L.length) choose(L[(L.indexOf(current) + 1) % L.length]); }
+    if (pressed(src, 4)) {
+      if (left) vrMenu(!VRM.open);                     // X: the headset menu
+      else { if (mode === 'proposed') setMode('existing'); else $('mProposed').onclick(); VRM.dirty = true; }   // A: existing / proposed
+    }
+    if (pressed(src, 5)) { const L = siteProposals(); if (L.length) choose(L[(L.indexOf(current) + 1) % L.length]); VRM.dirty = true; }
     if (xrKind === pc.XRTYPE_VR) {
       // moving and turning are the XrNavigation script's, as in the viewer
     } else {
@@ -1037,7 +1139,7 @@ function startSite() {
 }
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
+window.__prop = { VRM, vrBuild, vrDraw, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
 </script>
 </body>
 </html>
