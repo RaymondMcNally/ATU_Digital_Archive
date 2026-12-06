@@ -22,6 +22,12 @@
     right stick to turn in 45° steps or step up/down); A or X switches
     Existing / Proposed; B or Y shows the next proposal.
   - AR (tabletop model): right stick turns the model, left stick up/down scales it; A/X and B/Y as in VR.
+
+  Sound (sites with a "sound" block, files in ../models/<dir>/ as .ogg with an .mp3 fallback):
+  - beds: loops heard everywhere; "gain": [at street level, high up], cross-faded by the height above "ground" over "altitude": [low, high] metres.
+  - lines: a loop heard from the nearest point of a line (water along a quay, traffic on a bridge), in borough metres.
+  - calls: one-shots (gulls) from random points in "area" (x, z), "height" metres up, every "every": [min, max] seconds.
+  - steps: footsteps while walking in VR, one every "stride" metres, and two after a teleport.
 -->
 <style>
   :root { --paper:#F7F7F5; --ink:#1C1F20; --mute:#63696B; --rule:#D9DBD8; --teal:#2E5E5B; --panel:rgba(247,247,245,.96); --dark:#101213 }
@@ -55,6 +61,8 @@
   #closed { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; background: var(--paper) }
   #closed h2 { font: 500 26px "Space Grotesk", Inter, sans-serif; margin: 0 0 8px } #closed p { color: var(--mute) }
   a { color: var(--teal) }
+  .btn.ghost { background: transparent; color: var(--teal) }
+  .btn.ghost[aria-pressed=true] { background: var(--teal); color: #fff }
   details { margin-top: 12px; font-size: 13px; color: var(--mute) } summary { cursor: pointer; color: var(--ink) }
 </style>
 </head>
@@ -75,11 +83,13 @@
   <div class="list" id="list"></div>
   <div class="info" id="info" hidden></div>
   <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
+  <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button></div>
   <div id="status">Loading…</div>
   <details><summary>Controls</summary>
     <p><b>Browser:</b> drag to turn, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
     <p><b>VR:</b> you stand in the street at full size, with the same controls as the catalogue's viewer: point and pull the trigger to teleport, left stick to glide, right stick left/right to turn, up/down to step up or down. A or X switches Existing and Proposed; B or Y shows the next proposal.</p>
     <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. A/X and B/Y as in VR.</p>
+    <p><b>Sound</b> (where a site has it): the water, gulls and traffic come from where they are on the site, and the wind grows as you rise above it. Best with headphones. It starts when you enter VR; switch it off first if you'd rather not.</p>
   </details>
 </div>
 <div id="closed"><div><h2>Proposals are in preparation</h2><p>This part of the Design Archive is not open yet.</p><p><a href="../">Back to the Design Archive</a></p></div></div>
@@ -216,7 +226,8 @@ function apply() {
 }
 function statusLine() {
   if (!site) return '';
-  return `${site.title}: ${mode === 'proposed' && current ? current.title : 'existing site'}.` + (site.credit ? `\nScan: ${site.credit}.` : '');
+  return `${site.title}: ${mode === 'proposed' && current ? current.title : 'existing site'}.` + (site.credit ? `\nScan: ${site.credit}.` : '') +
+    (snd.on && site.sound?.credit ? `\nSound: ${site.sound.credit}.` : '');
 }
 
 async function openSite(s) {
@@ -224,7 +235,7 @@ async function openSite(s) {
   [scanE, clearedE, ...Object.values(loaded)].forEach((e) => e && e.destroy());
   for (const k of Object.keys(loaded)) delete loaded[k];
   scanE = clearedE = null;
-  renderList(); setMode('existing'); placeView();
+  renderList(); setMode('existing'); placeView(); soundForSite();
   status('Loading the site scan …');
   scanE = await loadScan(s.scan, s.transform);
   if (s.cleared) { clearedE = await loadScan(s.cleared, s.transform); if (clearedE) clearedE.enabled = false; }
@@ -274,6 +285,148 @@ cv.addEventListener('touchmove', (e) => {
   if (pinch) orbit.dist = Math.min(1500, Math.max(8, orbit.dist * pinch / d)); pinch = d;
 }, { passive: true });
 
+// ---------------------------------------------------------------- soundscape (see the notes at the top): a layered mix that follows the camera
+const snd = { ctx: null, master: null, on: false, userOff: false, built: null, ready: false, beds: [], lines: [], calls: null, steps: [], srcs: [], nextCall: 0, walked: 0, last: null };
+const bufs = new Map();
+const sndURL = (dir, f) => '../models/' + dir.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(f);
+function trimSilence(b) {                              // an mp3 starts and ends with encoder padding: cut it so loops have no gap
+  const d = [...Array(b.numberOfChannels)].map((_, c) => b.getChannelData(c)), loud = (i) => d.some((x) => Math.abs(x[i]) > 1e-4);
+  let a = 0, z = b.length - 1; while (a < z && !loud(a)) a++; while (z > a && !loud(z)) z--;
+  const o = snd.ctx.createBuffer(b.numberOfChannels, z - a + 1, b.sampleRate); d.forEach((x, c) => o.copyToChannel(x.subarray(a, z + 1), c)); return o;
+}
+function loadBuf(dir, f) {
+  const key = dir + '/' + f;
+  if (!bufs.has(key)) bufs.set(key, (async () => {
+    for (const ext of ['ogg', 'mp3']) {                // Ogg Vorbis loops cleanly; Safari falls back to mp3
+      try { const r = await fetch(sndURL(dir, f + '.' + ext)); if (!r.ok) continue; const b = await snd.ctx.decodeAudioData(await r.arrayBuffer()); return ext === 'mp3' ? trimSilence(b) : b; } catch { }
+    }
+    return null;
+  })());
+  return bufs.get(key);
+}
+function panner(ref) {
+  return new PannerNode(snd.ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: ref || 6, rolloffFactor: 1, maxDistance: 10000 });
+}
+function teardown() {
+  snd.srcs.forEach((n) => { try { n.stop(); } catch { } n.disconnect(); });
+  [...snd.beds, ...snd.lines].forEach((x) => x.g.disconnect());
+  snd.srcs = []; snd.beds = []; snd.lines = []; snd.calls = null; snd.steps = []; snd.ready = false; snd.built = null;
+}
+async function buildSound(s) {
+  teardown(); snd.built = s; const S = s.sound, ctx = snd.ctx, dir = S.dir;
+  const loop = (b, out) => { const n = new AudioBufferSourceNode(ctx, { buffer: b, loop: true }); n.connect(out); n.start(0, Math.random() * b.duration); snd.srcs.push(n); };
+  const [bed, line, call, step] = await Promise.all([
+    Promise.all((S.beds || []).map((b) => loadBuf(dir, b.file))), Promise.all((S.lines || []).map((l) => loadBuf(dir, l.file))),
+    Promise.all((S.calls?.files || []).map((f) => loadBuf(dir, f))), Promise.all((S.steps?.files || []).map((f) => loadBuf(dir, f)))]);
+  if (snd.built !== s) return;                         // the site changed while loading
+  (S.beds || []).forEach((b, i) => { if (!bed[i]) return; const g = new GainNode(ctx, { gain: 0 }); g.connect(snd.master); loop(bed[i], g); snd.beds.push({ g, gain: b.gain }); });
+  (S.lines || []).forEach((l, i) => {
+    if (!line[i]) return; const g = new GainNode(ctx, { gain: l.gain ?? 1 }), p = panner(l.ref);
+    p.connect(g).connect(snd.master); loop(line[i], p); snd.lines.push({ g, p, pts: l.points });
+  });
+  if (S.calls) snd.calls = { ...S.calls, bufs: call.filter(Boolean) };
+  snd.steps = step.filter(Boolean);
+  snd.nextCall = ctx.currentTime + 2; snd.ready = true;
+}
+function soundStart() {
+  if (!site?.sound) return;
+  if (!snd.ctx) {
+    snd.ctx = new AudioContext();
+    snd.master = new GainNode(snd.ctx, { gain: 0 });
+    snd.master.connect(new DynamicsCompressorNode(snd.ctx, { threshold: -14, ratio: 4 })).connect(snd.ctx.destination);
+  }
+  snd.ctx.resume();                                    // inside the click, so the browser lets it play
+  snd.on = true; snd.userOff = false; soundButton();
+  if (snd.built !== site) buildSound(site);
+  snd.master.gain.setTargetAtTime(1, snd.ctx.currentTime, 0.8);
+  status(statusLine());
+}
+function soundStop(byUser) {
+  snd.on = false; if (byUser) snd.userOff = true; soundButton();
+  if (snd.ctx) { snd.master.gain.setTargetAtTime(0, snd.ctx.currentTime, 0.15); setTimeout(() => { if (!snd.on) snd.ctx.suspend(); }, 800); }
+  status(statusLine());
+}
+function soundButton() { $('sound').setAttribute('aria-pressed', snd.on); $('sound').textContent = snd.on ? 'Sound on' : 'Sound off'; }
+function soundForSite() {                              // called when a site opens
+  $('soundRow').hidden = !site?.sound;
+  if (!site?.sound) { if (snd.on) soundStop(); teardown(); return; }
+  if (snd.on) buildSound(site);
+}
+$('sound').onclick = () => (snd.on ? soundStop(true) : soundStart());
+document.addEventListener('visibilitychange', () => { if (snd.ctx && snd.on) document.hidden ? snd.ctx.suspend() : snd.ctx.resume(); });
+
+const _inv = new pc.Mat4(), _lp = new pc.Vec3(), _lf = new pc.Vec3(), _lu = new pc.Vec3(), _rig = new pc.Vec3();
+function nearestOnLine(pts, p) {                       // nearest point of a polyline to p (all in borough metres)
+  let best = null, bd = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const L = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1;
+    const t = Math.max(0, Math.min(1, ((p.x - a[0]) * d[0] + (p.y - a[1]) * d[1] + (p.z - a[2]) * d[2]) / L));
+    const q = [a[0] + t * d[0], a[1] + t * d[1], a[2] + t * d[2]], dd = (q[0] - p.x) ** 2 + (q[1] - p.y) ** 2 + (q[2] - p.z) ** 2;
+    if (dd < bd) { bd = dd; best = q; }
+  }
+  return best;
+}
+function inArea(poly, x, z) {
+  let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j];
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c;
+  }
+  return c;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+function setPos(node, x, y, z, t) {
+  if (node.positionX) { node.positionX.setTargetAtTime(x, t, 0.05); node.positionY.setTargetAtTime(y, t, 0.05); node.positionZ.setTargetAtTime(z, t, 0.05); }
+  else node.setPosition(x, y, z);
+}
+function playOnce(buf, gain, rate, at, pos, ref) {
+  const ctx = snd.ctx, n = new AudioBufferSourceNode(ctx, { buffer: buf, playbackRate: rate }), g = new GainNode(ctx, { gain });
+  if (pos) { const p = panner(ref); p.positionX.value = pos[0]; p.positionY.value = pos[1]; p.positionZ.value = pos[2]; n.connect(p).connect(g); }
+  else n.connect(g);
+  g.connect(snd.master); n.onended = () => g.disconnect(); n.start(at);
+}
+function gullCall(t) {
+  const C = snd.calls, A = C.area, xs = A.map((a) => a[0]), zs = A.map((a) => a[1]);
+  let x, z, k = 0; do { x = rnd(Math.min(...xs), Math.max(...xs)); z = rnd(Math.min(...zs), Math.max(...zs)); } while (!inArea(A, x, z) && ++k < 30);
+  const y = (snd.built.sound.ground ?? 0) + rnd(C.height[0], C.height[1]), pick = () => C.bufs[Math.floor(Math.random() * C.bufs.length)];
+  playOnce(pick(), C.gain * rnd(0.6, 1), rnd(0.92, 1.08), t, [x, y, z], C.ref);
+  if (Math.random() < 0.35) playOnce(pick(), C.gain * rnd(0.4, 0.8), rnd(0.9, 1.1), t + rnd(0.6, 1.8), [x + rnd(-25, 25), y + rnd(-4, 4), z + rnd(-25, 25)], C.ref);   // another answers
+}
+function footstep(t) {
+  const S = snd.steps; if (!S.length) return;
+  playOnce(S[Math.floor(Math.random() * S.length)], (snd.built.sound.steps.gain ?? 0.35) * rnd(0.75, 1), rnd(0.9, 1.1), t);
+}
+function soundUpdate(dt) {
+  if (!snd.on || !snd.ready || snd.built !== site) return;
+  const ctx = snd.ctx, t = ctx.currentTime, S = site.sound, Lr = ctx.listener;
+  // the listener in borough metres, so distances are real ones even on the tabletop
+  _inv.copy(borough.getWorldTransform()).invert();
+  _inv.transformPoint(camera.getPosition(), _lp);
+  _inv.transformVector(camera.forward, _lf).normalize(); _inv.transformVector(camera.up, _lu).normalize();
+  if (Lr.positionX) {
+    Lr.positionX.setTargetAtTime(_lp.x, t, 0.05); Lr.positionY.setTargetAtTime(_lp.y, t, 0.05); Lr.positionZ.setTargetAtTime(_lp.z, t, 0.05);
+    Lr.forwardX.setTargetAtTime(_lf.x, t, 0.05); Lr.forwardY.setTargetAtTime(_lf.y, t, 0.05); Lr.forwardZ.setTargetAtTime(_lf.z, t, 0.05);
+    Lr.upX.setTargetAtTime(_lu.x, t, 0.05); Lr.upY.setTargetAtTime(_lu.y, t, 0.05); Lr.upZ.setTargetAtTime(_lu.z, t, 0.05);
+  } else { Lr.setPosition(_lp.x, _lp.y, _lp.z); Lr.setOrientation(_lf.x, _lf.y, _lf.z, _lu.x, _lu.y, _lu.z); }
+  // beds cross-fade with height above the ground
+  const [a0, a1] = S.altitude || [4, 80], a = Math.max(0, Math.min(1, (_lp.y - (S.ground ?? 0) - a0) / (a1 - a0)));
+  snd.beds.forEach((b) => b.g.gain.setTargetAtTime(b.gain[0] + (b.gain[1] - b.gain[0]) * a, t, 0.3));
+  // line sources sit at the nearest point of their line
+  snd.lines.forEach((l) => { const q = nearestOnLine(l.pts, _lp); setPos(l.p, q[0], q[1], q[2], t); });
+  if (snd.calls?.bufs.length && t >= snd.nextCall) { gullCall(t + 0.05); snd.nextCall = t + rnd(...(snd.calls.every || [6, 14])); }
+  // footsteps only while walking in VR (the rig moves when you glide or teleport)
+  if (app.xr.active && xrKind === pc.XRTYPE_VR && S.steps) {
+    _rig.copy(rig.getPosition());
+    if (snd.last) {
+      const d = Math.hypot(_rig.x - snd.last.x, _rig.z - snd.last.z);
+      if (d > 2.5) { footstep(t + 0.05); footstep(t + 0.4); snd.walked = 0; }
+      else if (d / Math.max(dt, 1e-3) < 0.2) snd.walked = Math.min(snd.walked, S.steps.stride * 0.6);
+      else if ((snd.walked += d) >= S.steps.stride) { snd.walked = 0; footstep(t + 0.02); }
+    }
+    snd.last = (snd.last || new pc.Vec3()).copy(_rig);
+  } else snd.last = null;
+}
+
 // ---------------------------------------------------------------- WebXR
 let xrKind = null;
 function startXR(type) {
@@ -282,7 +435,7 @@ function startXR(type) {
   app.xr.start(camera.camera, type, pc.XRSPACE_LOCALFLOOR, { callback: (err) => { if (err) status('Could not start: ' + err.message, true); } });
   xrKind = type;
 }
-$('vr').onclick = () => startXR(pc.XRTYPE_VR);
+$('vr').onclick = () => { if (site?.sound && !snd.userOff) soundStart(); startXR(pc.XRTYPE_VR); };
 $('ar').onclick = () => startXR(pc.XRTYPE_AR);
 app.xr.on('start', () => {
   $('panel').hidden = true; rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0);
@@ -300,6 +453,7 @@ app.xr.on('end', () => { navOn(false); rig.setPosition(0, 0, 0); rig.setEulerAng
 const wasDown = new Map();
 function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src.id + ':' + i, w = wasDown.get(k); wasDown.set(k, d); return d && !w; }
 app.on('update', (dt) => {
+  soundUpdate(dt);
   if (!app.xr.active) { updateOrbit(); return; }
   for (const src of app.xr.input.inputSources) {
     const gp = src.gamepad; if (!gp) continue;
@@ -325,7 +479,7 @@ function startSite() {
 }
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { app, choose, setMode, loaded, get site() { return site; } };
+window.__prop = { app, choose, setMode, loaded, snd, get site() { return site; } };
 </script>
 </body>
 </html>
