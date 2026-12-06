@@ -28,6 +28,13 @@
   - lines: a loop heard from the nearest point of a line (water along a quay, traffic on a bridge), in borough metres.
   - calls: one-shots (gulls) from random points in "area" (x, z), "height" metres up, every "every": [min, max] seconds.
   - steps: footsteps while walking in VR, one every "stride" metres, and two after a teleport.
+  - cars: a loop that follows each moving car.
+
+  Life (a site's "life" block):
+  - cars: splat files cut from the scan (front = −Z, wheels at y = 0), driven along "routes" (borough x, y, z) at "speed": [min, max] m/s,
+    each waiting "gap": [min, max] seconds before its next run. One car per file.
+  - gulls: "count" birds circling over the sound's calls area, "height" and "radius" in metres; their calls come from them.
+  Tour (a site's "tour" list): orbit keyframes {pan: [x, y, z] borough, yaw, pitch, dist, hold}; {proposal: true} frames the first proposal.
 -->
 <style>
   :root { --paper:#F7F7F5; --ink:#1C1F20; --mute:#63696B; --rule:#D9DBD8; --teal:#2E5E5B; --panel:rgba(247,247,245,.96); --dark:#101213 }
@@ -83,13 +90,14 @@
   <div class="list" id="list"></div>
   <div class="info" id="info" hidden></div>
   <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
-  <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button></div>
+  <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button></div>
   <div id="status">Loading…</div>
   <details><summary>Controls</summary>
     <p><b>Browser:</b> drag to turn, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
     <p><b>VR:</b> you stand in the street at full size, with the same controls as the catalogue's viewer: point and pull the trigger to teleport, left stick to glide, right stick left/right to turn, up/down to step up or down. A or X switches Existing and Proposed; B or Y shows the next proposal.</p>
     <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. A/X and B/Y as in VR.</p>
     <p><b>Sound</b> (where a site has it): the water, gulls and traffic come from where they are on the site, and the wind grows as you rise above it. Best with headphones. It starts when you enter VR; switch it off first if you'd rather not.</p>
+    <p><b>Fly-through</b> (where a site has one): a guided camera flight around the site, ending on a proposal. Drag or scroll to take over at any time.</p>
   </details>
 </div>
 <div id="closed"><div><h2>Proposals are in preparation</h2><p>This part of the Design Archive is not open yet.</p><p><a href="../">Back to the Design Archive</a></p></div></div>
@@ -205,10 +213,7 @@ async function choose(p) {
   if (current !== p) return;
   setMode('proposed');
   // look at the proposal itself (it may sit away from the site's centre)
-  if (e?.center && !app.xr.active) {
-    const w = borough.getWorldTransform().transformPoint(e.center);
-    orbit.pan.copy(w); orbit.dist = Math.min(site.distance || 140, Math.max(60, (e.size ? Math.max(e.size.x, e.size.z) : 40) * 2.4));
-  }
+  if (e?.center && !app.xr.active) flyTo([{ ...orbitNow(), ...proposalView(e) }], 2.2);
   const off = e?.offSite;
   $('info').hidden = false;
   $('info').innerHTML = `<b>${esc(p.title)}</b><br>${esc(maskName(p.student, p.consent))}${p.year ? ' · ' + esc(p.year) : ''}` +
@@ -234,8 +239,12 @@ async function openSite(s) {
   site = s; current = null; mode = 'existing'; $('info').hidden = true;
   [scanE, clearedE, ...Object.values(loaded)].forEach((e) => e && e.destroy());
   for (const k of Object.keys(loaded)) delete loaded[k];
-  scanE = clearedE = null;
-  renderList(); setMode('existing'); placeView(); soundForSite();
+  scanE = clearedE = null; stopFlight();
+  renderList(); setMode('existing'); placeView(); soundForSite(); buildLife(s);
+  $('soundRow').hidden = !(s.sound || s.tour); $('sound').hidden = !s.sound; $('tour').hidden = !s.tour;
+  if (!app.xr.active) {                                // arrive from high above, like a drone settling over the site
+    const end = orbitNow(); orbit.dist = end.dist * 2.4; orbit.pitch = 70; orbit.yaw = end.yaw - 50; flyTo([end], 4);
+  }
   status('Loading the site scan …');
   scanE = await loadScan(s.scan, s.transform);
   if (s.cleared) { clearedE = await loadScan(s.cleared, s.transform); if (clearedE) clearedE.enabled = false; }
@@ -261,7 +270,7 @@ function updateOrbit() {
 let drag = null;
 const cv = $('c');
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
-cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
+cv.addEventListener('pointerdown', (e) => { stopFlight(); cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
 cv.addEventListener('pointerup', () => { drag = null; });
 const pts = new Map();
 cv.addEventListener('pointermove', (e) => {
@@ -277,7 +286,7 @@ cv.addEventListener('pointermove', (e) => {
 });
 cv.addEventListener('pointercancel', (e) => pts.delete(e.pointerId));
 cv.addEventListener('pointerup', (e) => pts.delete(e.pointerId));
-cv.addEventListener('wheel', (e) => { e.preventDefault(); orbit.dist = Math.min(1500, Math.max(8, orbit.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+cv.addEventListener('wheel', (e) => { e.preventDefault(); stopFlight(); orbit.dist = Math.min(1500, Math.max(8, orbit.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
 let pinch = 0;
 cv.addEventListener('touchmove', (e) => {
   if (e.touches.length !== 2) { pinch = 0; return; }
@@ -308,6 +317,7 @@ function panner(ref) {
   return new PannerNode(snd.ctx, { panningModel: 'HRTF', distanceModel: 'inverse', refDistance: ref || 6, rolloffFactor: 1, maxDistance: 10000 });
 }
 function teardown() {
+  life.cars.forEach((c) => carVoice(c, false));
   snd.srcs.forEach((n) => { try { n.stop(); } catch { } n.disconnect(); });
   [...snd.beds, ...snd.lines].forEach((x) => x.g.disconnect());
   snd.srcs = []; snd.beds = []; snd.lines = []; snd.calls = null; snd.steps = []; snd.ready = false; snd.built = null;
@@ -318,6 +328,7 @@ async function buildSound(s) {
   const [bed, line, call, step] = await Promise.all([
     Promise.all((S.beds || []).map((b) => loadBuf(dir, b.file))), Promise.all((S.lines || []).map((l) => loadBuf(dir, l.file))),
     Promise.all((S.calls?.files || []).map((f) => loadBuf(dir, f))), Promise.all((S.steps?.files || []).map((f) => loadBuf(dir, f)))]);
+  const carBuf = S.cars ? await loadBuf(dir, S.cars.file) : null;
   if (snd.built !== s) return;                         // the site changed while loading
   (S.beds || []).forEach((b, i) => { if (!bed[i]) return; const g = new GainNode(ctx, { gain: 0 }); g.connect(snd.master); loop(bed[i], g); snd.beds.push({ g, gain: b.gain }); });
   (S.lines || []).forEach((l, i) => {
@@ -325,7 +336,7 @@ async function buildSound(s) {
     p.connect(g).connect(snd.master); loop(line[i], p); snd.lines.push({ g, p, pts: l.points });
   });
   if (S.calls) snd.calls = { ...S.calls, bufs: call.filter(Boolean) };
-  snd.steps = step.filter(Boolean);
+  snd.steps = step.filter(Boolean); snd.carBuf = carBuf;
   snd.nextCall = ctx.currentTime + 2; snd.ready = true;
 }
 function soundStart() {
@@ -348,7 +359,6 @@ function soundStop(byUser) {
 }
 function soundButton() { $('sound').setAttribute('aria-pressed', snd.on); $('sound').textContent = snd.on ? 'Sound on' : 'Sound off'; }
 function soundForSite() {                              // called when a site opens
-  $('soundRow').hidden = !site?.sound;
   if (!site?.sound) { if (snd.on) soundStop(); teardown(); return; }
   if (snd.on) buildSound(site);
 }
@@ -387,8 +397,10 @@ function playOnce(buf, gain, rate, at, pos, ref) {
 }
 function gullCall(t) {
   const C = snd.calls, A = C.area, xs = A.map((a) => a[0]), zs = A.map((a) => a[1]);
-  let x, z, k = 0; do { x = rnd(Math.min(...xs), Math.max(...xs)); z = rnd(Math.min(...zs), Math.max(...zs)); } while (!inArea(A, x, z) && ++k < 30);
-  const y = (snd.built.sound.ground ?? 0) + rnd(C.height[0], C.height[1]), pick = () => C.bufs[Math.floor(Math.random() * C.bufs.length)];
+  let x, z, y, k = 0; do { x = rnd(Math.min(...xs), Math.max(...xs)); z = rnd(Math.min(...zs), Math.max(...zs)); } while (!inArea(A, x, z) && ++k < 30);
+  y = (snd.built.sound.ground ?? 0) + rnd(C.height[0], C.height[1]);
+  if (life.gulls.length) { const g = life.gulls[Math.floor(Math.random() * life.gulls.length)].e.getLocalPosition(); x = g.x; y = g.y; z = g.z; }   // a gull you can see calls
+  const pick = () => C.bufs[Math.floor(Math.random() * C.bufs.length)];
   playOnce(pick(), C.gain * rnd(0.6, 1), rnd(0.92, 1.08), t, [x, y, z], C.ref);
   if (Math.random() < 0.35) playOnce(pick(), C.gain * rnd(0.4, 0.8), rnd(0.9, 1.1), t + rnd(0.6, 1.8), [x + rnd(-25, 25), y + rnd(-4, 4), z + rnd(-25, 25)], C.ref);   // another answers
 }
@@ -413,6 +425,7 @@ function soundUpdate(dt) {
   snd.beds.forEach((b) => b.g.gain.setTargetAtTime(b.gain[0] + (b.gain[1] - b.gain[0]) * a, t, 0.3));
   // line sources sit at the nearest point of their line
   snd.lines.forEach((l) => { const q = nearestOnLine(l.pts, _lp); setPos(l.p, q[0], q[1], q[2], t); });
+  life.cars.forEach((c) => { carVoice(c, c.on && !!snd.carBuf); if (c.voice) { const q = c.e.getLocalPosition(); setPos(c.voice.p, q.x, q.y + 0.5, q.z, t); } });
   if (snd.calls?.bufs.length && t >= snd.nextCall) { gullCall(t + 0.05); snd.nextCall = t + rnd(...(snd.calls.every || [6, 14])); }
   // footsteps only while walking in VR (the rig moves when you glide or teleport)
   if (app.xr.active && xrKind === pc.XRTYPE_VR && S.steps) {
@@ -427,6 +440,148 @@ function soundUpdate(dt) {
   } else snd.last = null;
 }
 
+// ---------------------------------------------------------------- life: cars cut from the scan, gulls over the water
+const life = { site: null, cars: [], gulls: [], ents: [] };
+function teardownLife() { life.cars.forEach((c) => carVoice(c, false)); life.ents.forEach((e) => e.destroy()); life.cars = []; life.gulls = []; life.ents = []; life.site = null; }
+function carVoice(c, on) {                             // a car's own engine and tyre loop, which follows it
+  if (on && !c.voice && snd.ctx) {
+    const S = site.sound.cars, n = new AudioBufferSourceNode(snd.ctx, { buffer: snd.carBuf, loop: true, playbackRate: c.v / 11 }), p = panner(S.ref), g = new GainNode(snd.ctx, { gain: S.gain ?? 0.8 });
+    n.connect(p).connect(g).connect(snd.master); n.start(0, Math.random() * snd.carBuf.duration); c.voice = { n, p, g };
+  } else if (!on && c.voice) { try { c.voice.n.stop(); } catch { } c.voice.g.disconnect(); c.voice = null; }
+}
+function route(pts) {                                  // a polyline with distances along it
+  const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
+  return { pts, d, len: d[d.length - 1] };
+}
+function along(r, s, out) {
+  s = Math.max(0, Math.min(r.len, s)); let i = 1; while (i < r.d.length - 1 && r.d[i] < s) i++;
+  const a = r.pts[i - 1], b = r.pts[i], u = (s - r.d[i - 1]) / ((r.d[i] - r.d[i - 1]) || 1);
+  return out.set(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u);
+}
+function gullMesh() {                                  // a herring gull about 1.4 m across: white body, grey wings with black tips
+  const mat = (r, g, b) => { const m = new pc.StandardMaterial(); m.diffuse = new pc.Color(r, g, b); m.gloss = 0.2; m.update(); return m; };
+  const white = mat(0.95, 0.95, 0.93), grey = mat(0.62, 0.66, 0.7), black = mat(0.08, 0.08, 0.09), beak = mat(0.95, 0.78, 0.2);
+  const part = (parent, type, m, p, sc) => { const e = new pc.Entity(); e.addComponent('render', { type, material: m, castShadows: false }); e.setLocalPosition(...p); e.setLocalScale(...sc); parent.addChild(e); return e; };
+  const g = new pc.Entity('gull');
+  part(g, 'sphere', white, [0, 0, 0], [0.16, 0.15, 0.5]);
+  part(g, 'sphere', white, [0, 0.05, -0.27], [0.12, 0.12, 0.13]);
+  part(g, 'cone', beak, [0, 0.04, -0.36], [0.03, 0.08, 0.03]).setLocalEulerAngles(-90, 0, 0);
+  part(g, 'box', grey, [0, 0.01, 0.27], [0.14, 0.02, 0.14]);
+  const wings = [-1, 1].map((side) => {
+    const hinge = new pc.Entity(); hinge.setLocalPosition(side * 0.06, 0.03, -0.02); g.addChild(hinge);
+    part(hinge, 'box', grey, [side * 0.3, 0, 0], [0.5, 0.015, 0.2]);
+    part(hinge, 'box', black, [side * 0.62, 0, 0.02], [0.16, 0.014, 0.14]);
+    return { hinge, side };
+  });
+  return { g, wings };
+}
+async function buildLife(s) {
+  teardownLife(); life.site = s; const A = s.life; if (!A) return;
+  const area = A.gulls && (A.gulls.area || s.sound?.calls?.area), ground = s.sound?.ground ?? s.target[1];
+  if (A.gulls && area) for (let i = 0; i < (A.gulls.count || 3); i++) {
+    const { g, wings } = gullMesh(), xs = area.map((a) => a[0]), zs = area.map((a) => a[1]);
+    let cx, cz, k = 0; do { cx = rnd(Math.min(...xs), Math.max(...xs)); cz = rnd(Math.min(...zs), Math.max(...zs)); } while (!inArea(area, cx, cz) && ++k < 40);
+    borough.addChild(g); life.ents.push(g);
+    life.gulls.push({ e: g, wings, cx, cz, r: rnd(...A.gulls.radius), h: ground + rnd(...A.gulls.height), a: rnd(0, 6.3), dir: Math.random() < 0.5 ? 1 : -1,
+      v: (A.gulls.speed || 8) * rnd(0.8, 1.2), flap: 0, flapping: Math.random() < 0.5, next: rnd(1, 4), bob: rnd(0, 6.3) });
+  }
+  if (A.cars) {
+    const routes = A.cars.routes.map(route);
+    const assets = await Promise.all(A.cars.files.map((f) => new Promise((res) => {
+      const a = new pc.Asset(f, 'gsplat', { url: '../models/' + A.cars.dir.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(f) });
+      app.assets.add(a); a.once('error', () => res(null)); a.ready(() => res(a)); app.assets.load(a);
+    })));
+    if (life.site !== s) return;
+    assets.filter(Boolean).forEach((asset, i) => {
+      const e = new pc.Entity('car'); e.addComponent('gsplat', { asset }); e.enabled = false; borough.addChild(e); life.ents.push(e);
+      life.cars.push({ e, routes, on: false, wait: i * rnd(2, 5) + rnd(0, 2), r: null, s: 0, v: 10, cfg: A.cars });
+    });
+  }
+}
+const _cp = new pc.Vec3(), _ca = new pc.Vec3(), _cb = new pc.Vec3();
+function lifeUpdate(dt) {
+  if (!life.site || life.site !== site) return;
+  dt = Math.min(dt, 0.1);
+  for (const c of life.cars) {
+    if (!c.on) {
+      if ((c.wait -= dt) > 0) continue;
+      const r = c.routes[Math.floor(Math.random() * c.routes.length)];
+      if (life.cars.some((o) => o.on && o.r === r && o.s < 30)) { c.wait = 1; continue; }   // keep a gap behind the last car in
+      c.r = r; c.s = 0; c.v = rnd(...c.cfg.speed); c.on = true; c.e.enabled = true;
+    }
+    const ahead = life.cars.filter((o) => o !== c && o.on && o.r === c.r && o.s > c.s).sort((a, b) => a.s - b.s)[0];
+    if (ahead && ahead.s - c.s < 14) c.v = Math.min(c.v, ahead.v);                          // no driving through each other
+    c.s += c.v * dt;
+    if (c.s >= c.r.len) { c.on = false; c.e.enabled = false; c.wait = rnd(...c.cfg.gap); continue; }
+    along(c.r, c.s, _cp); along(c.r, c.s - 3, _ca); along(c.r, c.s + 3, _cb);
+    c.e.setLocalPosition(_cp);
+    const dx = _cb.x - _ca.x, dz = _cb.z - _ca.z, dy = _cb.y - _ca.y;
+    c.e.setLocalEulerAngles(0, Math.atan2(-dx, -dz) * 180 / Math.PI, 0);
+    c.e.rotateLocal(Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI, 0, 0);                 // nose up on the bridge
+    const k = Math.min(1, c.s / 3, (c.r.len - c.s) / 3); c.e.setLocalScale(k, k, k);          // ease in and out at the ends
+  }
+  for (const g of life.gulls) {
+    g.a += g.dir * g.v / g.r * dt; g.bob += dt * 0.4;
+    const x = g.cx + Math.cos(g.a) * g.r, z = g.cz + Math.sin(g.a) * g.r, y = g.h + Math.sin(g.bob) * 2.5;
+    g.e.setLocalPosition(x, y, z);
+    // heading along the circle, banked into the turn
+    const tx = -Math.sin(g.a) * g.dir, tz = Math.cos(g.a) * g.dir;
+    g.e.setLocalEulerAngles(0, Math.atan2(-tx, -tz) * 180 / Math.PI, 0); g.e.rotateLocal(0, 0, 18 * g.dir);
+    if ((g.next -= dt) < 0) { g.flapping = !g.flapping; g.next = g.flapping ? rnd(1, 3) : rnd(2, 6); }    // flap a while, glide a while
+    g.flap += dt * 2 * Math.PI * 3.2;
+    const ang = g.flapping ? Math.sin(g.flap) * 32 : 6 + Math.sin(g.flap * 0.15) * 2;
+    g.wings.forEach((w) => w.hinge.setLocalEulerAngles(0, 0, w.side * ang));
+  }
+}
+
+// ---------------------------------------------------------------- camera flights: eased moves between orbit keyframes
+let flight = null;
+const orbitNow = () => ({ yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist, pan: orbit.pan.clone() });
+function proposalView(e) {
+  return { pan: borough.getWorldTransform().transformPoint(e.center), dist: Math.min(site.distance || 140, Math.max(60, (e.size ? Math.max(e.size.x, e.size.z) : 40) * 2.4)) };
+}
+function keyFrom(k, prev) {                            // a tour keyframe (borough metres) as an orbit state (world)
+  return { yaw: k.yaw ?? prev.yaw, pitch: k.pitch ?? prev.pitch, dist: k.dist ?? prev.dist,
+    pan: k.pan ? borough.getWorldTransform().transformPoint(V3(k.pan)) : prev.pan.clone(), hold: k.hold || 0, at: k.at };
+}
+function flyTo(keys, dur, tour) {                            // keys: orbit states; dur: seconds per move (or null: by distance)
+  const ks = [orbitNow(), ...keys];
+  for (let i = 1; i < ks.length; i++) { while (ks[i].yaw - ks[i - 1].yaw > 180) ks[i].yaw -= 360; while (ks[i].yaw - ks[i - 1].yaw < -180) ks[i].yaw += 360; }
+  const segs = [];
+  for (let i = 1; i < ks.length; i++) {
+    const a = ks[i - 1], b = ks[i], far = a.pan.distance(b.pan) + Math.abs(Math.log(b.dist / a.dist)) * 80 + Math.abs(b.yaw - a.yaw) * 0.6;
+    segs.push({ a, b, dur: dur || Math.max(2.5, Math.min(8, 1.5 + far / 40)), hold: b.hold || 0 });
+  }
+  flight = { segs, i: 0, t: 0 }; $('tour').textContent = tour ? 'Stop' : 'Fly-through';
+}
+function stopFlight() { if (flight) { flight = null; $('tour').textContent = 'Fly-through'; } }
+const ease = (u) => u * u * (3 - 2 * u);
+function flightUpdate(dt) {
+  if (!flight) return;
+  const sg = flight.segs[flight.i]; flight.t += dt;
+  const u = ease(Math.min(1, flight.t / sg.dur)), a = sg.a, b = sg.b;
+  orbit.yaw = a.yaw + (b.yaw - a.yaw) * u; orbit.pitch = a.pitch + (b.pitch - a.pitch) * u;
+  orbit.dist = a.dist * Math.pow(b.dist / a.dist, u);   // zoom feels even in log distance
+  orbit.pan.lerp(a.pan, b.pan, u);
+  if (flight.t >= sg.dur && !sg.arrived) { sg.arrived = true; b.at?.(); }
+  if (flight.t >= sg.dur + sg.hold) { flight.i++; flight.t = 0; if (flight.i >= flight.segs.length) stopFlight(); }
+}
+async function startTour() {
+  if (flight) return stopFlight();
+  const L = siteProposals(), p = current || L[0];
+  const pe = p && (site.tour.some((k) => k.proposal) ? await loadProposal(p) : null);
+  let prev = orbitNow(); const keys = [];
+  for (const k of site.tour) {
+    if (k.proposal) {
+      if (!pe?.center) continue;
+      prev = { ...prev, ...proposalView(pe), pitch: 30, hold: k.hold || 0, at: () => { if (current !== p) { current = p; renderList(); } setMode('proposed'); } };
+    } else prev = keyFrom(k, prev);
+    keys.push(prev);
+  }
+  flyTo(keys, null, true);
+}
+$('tour').onclick = () => startTour();
+
 // ---------------------------------------------------------------- WebXR
 let xrKind = null;
 function startXR(type) {
@@ -438,6 +593,7 @@ function startXR(type) {
 $('vr').onclick = () => { if (site?.sound && !snd.userOff) soundStart(); startXR(pc.XRTYPE_VR); };
 $('ar').onclick = () => startXR(pc.XRTYPE_AR);
 app.xr.on('start', () => {
+  stopFlight();
   $('panel').hidden = true; rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0);
   navOn(xrKind === pc.XRTYPE_VR);
   if (xrKind === pc.XRTYPE_VR) {                      // full size, standing at the site's street-level viewpoint
@@ -453,8 +609,8 @@ app.xr.on('end', () => { navOn(false); rig.setPosition(0, 0, 0); rig.setEulerAng
 const wasDown = new Map();
 function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src.id + ':' + i, w = wasDown.get(k); wasDown.set(k, d); return d && !w; }
 app.on('update', (dt) => {
-  soundUpdate(dt);
-  if (!app.xr.active) { updateOrbit(); return; }
+  lifeUpdate(dt); soundUpdate(dt);
+  if (!app.xr.active) { flightUpdate(dt); updateOrbit(); return; }
   for (const src of app.xr.input.inputSources) {
     const gp = src.gamepad; if (!gp) continue;
     const left = src.handedness === 'left', x = gp.axes[2] || 0, y = gp.axes[3] || 0;
@@ -479,7 +635,7 @@ function startSite() {
 }
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { app, choose, setMode, loaded, snd, get site() { return site; } };
+window.__prop = { app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
 </script>
 </body>
 </html>
