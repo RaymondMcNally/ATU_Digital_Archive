@@ -128,8 +128,8 @@
   <div id="status">Loading…</div>
   <details><summary>Controls</summary>
     <p><b>Browser:</b> drag to turn, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
-    <p><b>VR:</b> you stand in the street at full size, with the same controls as the catalogue's viewer: point and pull the trigger to teleport, left stick to glide, right stick left/right to turn, up/down to step up or down. A switches Existing and Proposed; B or Y shows the next proposal. <b>X</b> opens a menu on your left controller: point the right controller at it and pull the trigger to switch the layers, water, sound and sea level.</p>
-    <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. The buttons and the X menu work as in VR.</p>
+    <p><b>VR:</b> you stand in the street at full size, with the same controls as the catalogue's viewer: point and pull the trigger to teleport, left stick to glide, right stick left/right to turn, up/down to step up or down. A switches Existing and Proposed; B or Y shows the next proposal. <b>X</b> opens a menu on your left controller: point the right controller at it and pull the trigger to switch the layers, water, sound and sea level. With <b>Buildings</b> on, point at a building (it lights up) and pull the trigger, or pinch, for its card; point at the card and pull again to close it.</p>
+    <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. The buttons, the X menu and the building cards work as in VR: the card stands just above the building on the table.</p>
     <p><b>Sound</b> (where a site has it): the water, gulls and traffic come from where they are on the site, and the wind grows as you rise above it. Best with headphones. It starts when you enter VR; switch it off first if you'd rather not.</p>
     <p><b>Water</b> (where a site has it): moving water fills in where the scan's river is thin or missing. Switch it off to see the scan's own water.</p>
     <p><b>Site information</b> (where a site has it): underground networks drawn on the ground (sewer flow moves downstream), electricity, and building records from the As Water Arrives town data. The sea-level slider floods everything below that level that the sea can reach. These are illustrations for discussion, not surveys or flood forecasts.</p>
@@ -857,7 +857,11 @@ function pickBuilding(px, py) {
   const r = cv.getBoundingClientRect();
   camera.camera.screenToWorld(px - r.left, py - r.top, camera.camera.nearClip, _ra);
   camera.camera.screenToWorld(px - r.left, py - r.top, 2000, _rb);
-  _ri.copy(borough.getWorldTransform()).invert(); _ri.transformPoint(_ra, _ra); _ri.transformPoint(_rb, _rb);
+  const i = rayBuilding(_ra, _rb); selectBuilding(i < 0 ? null : i);
+}
+// the first building a ray (two world points) passes through, below its roof; −1 for none
+function rayBuilding(wa, wb) {
+  _ri.copy(borough.getWorldTransform()).invert(); _ri.transformPoint(wa, _ra); _ri.transformPoint(wb, _rb);
   const len = _ra.distance(_rb), D = info.data.buildings;
   for (let t = 0; t < len; t += 0.5) {
     const u = t / len, x = _ra.x + (_rb.x - _ra.x) * u, y = _ra.y + (_rb.y - _ra.y) * u, z = _ra.z + (_rb.z - _ra.z) * u;
@@ -866,10 +870,10 @@ function pickBuilding(px, py) {
     for (const i of ids) {
       const b = D[i]; if (x < b.box[0] || x > b.box[1] || z < b.box[2] || z > b.box[3]) continue;
       if (y > (b.gr ?? 3) + (b.h ?? 6) + 0.5 || !inArea(pairs(b.r[0]), x, z)) continue;
-      return selectBuilding(i);
+      return i;
     }
   }
-  selectBuilding(null);
+  return -1;
 }
 const pairs = (r) => { const o = []; for (let k = 0; k < r.length; k += 2) o.push([r[k], r[k + 1]]); return o; };
 const fmt = (v, d = 0, u = '') => v == null ? '—' : Number(v).toLocaleString('en-IE', { maximumFractionDigits: d, minimumFractionDigits: d }) + (u ? ' ' + u : '');
@@ -1039,12 +1043,12 @@ function vrBuild() {
 function vrMenu(open) {
   if (!VRM.panel) vrBuild();
   VRM.open = open; VRM.panel.enabled = open; VRM.hover = -1; VRM.dirty = true;
-  if (!open && VRM.hitting) { VRM.hitting = false; navOn(xrKind === pc.XRTYPE_VR); }
+  if (!open) VRM.hitting = false;
 }
 const _mo = new pc.Vec3(), _md = new pc.Vec3(), _mi = new pc.Mat4(), _mh = new pc.Vec3(), _cam = new pc.Vec3();
-function vrMenuUpdate() {
-  if (!VRM.open) return;
-  const srcs = app.xr.input.inputSources, lh = srcs.find((s) => s.handedness === 'left'), rh = srcs.find((s) => s.handedness === 'right');
+function vrMenuUpdate(rh, trig) {                      // returns true when the ray is on the menu
+  if (!VRM.open) return false;
+  const lh = app.xr.input.inputSources.find((s) => s.handedness === 'left');
   if (lh && lh.grip) {                                 // float above the left controller, turned towards your eyes
     const p = lh.getPosition(), up = new pc.Vec3(0, 1, 0);
     VRM.panel.setPosition(p.x, p.y + 0.19, p.z);
@@ -1052,7 +1056,6 @@ function vrMenuUpdate() {
   }
   // the right controller's ray: hover and click
   let hov = -1, hit = false;
-  const trig = rh?.gamepad ? pressed(rh, 0) : false;    // read every frame, so a trigger held from elsewhere doesn't click
   if (rh) {
     _mo.copy(rh.getOrigin()); _md.copy(rh.getDirection());
     _mi.copy(VRM.panel.getWorldTransform()).invert(); _mi.transformPoint(_mo, _mo); _mi.transformVector(_md, _md);
@@ -1076,11 +1079,101 @@ function vrMenuUpdate() {
     }
   }
   // while the ray is on the menu, the trigger doesn't teleport
-  if (hit !== VRM.hitting) { VRM.hitting = hit; nav.enableTeleport = !hit && xrKind === pc.XRTYPE_VR; }
+  VRM.hitting = hit;
   if (hov !== VRM.hover) { VRM.hover = hov; VRM.dirty = true; }
   if (VRM.dirty) vrDraw();
+  return hit;
 }
 app.xr.on('end', () => { if (VRM.panel) vrMenu(false); });
+
+// ---------------------------------------------------------------- headset building cards: point at a building (Buildings on), pull the trigger or pinch
+const XRP = { hover: -1, hl: null, card: null, cv: null, tex: null, sel: -1, W: 0.44, H: 0.36, onCard: false, pinch: null, top: new pc.Vec3() };
+app.xr.input.on('selectstart', (src) => { if (!src.gamepad) XRP.pinch = src; });   // hand tracking: a pinch counts as the trigger
+function cardBuild() {
+  XRP.cv = document.createElement('canvas'); XRP.cv.width = 768; XRP.cv.height = Math.round(768 * XRP.H / XRP.W);
+  XRP.tex = new pc.Texture(app.graphicsDevice, { width: XRP.cv.width, height: XRP.cv.height, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_LINEAR, magFilter: pc.FILTER_LINEAR });
+  XRP.tex.setSource(XRP.cv);
+  const m = new pc.StandardMaterial(); m.useLighting = false; m.diffuse = new pc.Color(0, 0, 0); m.emissive = new pc.Color(1, 1, 1); m.emissiveMap = XRP.tex; m.cull = pc.CULLFACE_NONE; m.update();
+  XRP.card = new pc.Entity('xr-card'); app.root.addChild(XRP.card);
+  const q = new pc.Entity(); q.addComponent('render', { type: 'plane', material: m, castShadows: false });
+  q.setLocalEulerAngles(90, 0, 0); q.setLocalScale(1, 1, XRP.H / XRP.W); XRP.card.addChild(q); XRP.card.enabled = false;
+}
+function wrapText(c, text, x, y, maxW, lh, maxLines) {
+  const words = String(text).split(/\s+/); let line = '', n = 0;
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (c.measureText(t).width > maxW && line) { c.fillText(line, x, y + n * lh); line = w; if (++n >= maxLines) return n; }
+    else line = t;
+  }
+  if (line) { c.fillText(n === maxLines - 1 && words.length ? line : line, x, y + n * lh); n++; }
+  return n;
+}
+function cardDraw(i) {
+  const b = info.data.buildings[i], c = XRP.cv.getContext('2d'), W = XRP.cv.width, H = XRP.cv.height;
+  c.fillStyle = '#16191b'; c.fillRect(0, 0, W, H); c.strokeStyle = '#e08a5c'; c.lineWidth = 8; c.strokeRect(4, 4, W - 8, H - 8);
+  const name = b.kn || b.niah?.name || b.fn || (b.u ? b.u[0].toUpperCase() + b.u.slice(1) : 'Building');
+  c.fillStyle = '#ECEDEC'; c.font = '600 40px Inter, system-ui, sans-serif'; let y = 62;
+  y += wrapText(c, name, 30, y, W - 60, 46, 2) * 46 - 46;
+  c.font = '26px Inter, system-ui, sans-serif'; c.fillStyle = '#9AA0A1'; y += 40;
+  c.fillText([b.fn && b.u ? `${b.fn} · ${b.u}` : b.fn || b.u, b.z ? 'zone ' + b.z : ''].filter(Boolean).join(' · '), 30, y);
+  const rows = [['Height', b.h != null ? fmt(b.h, 1, 'm') + (b.h_est ? ' (est.)' : '') : null], ['Homes', b.nr ? fmt(b.nr) : null], ['Commercial units', b.nc ? fmt(b.nc) : null],
+    ['Vacant', (b.nvr || b.nvc) ? [b.nvr && b.nvr + ' home' + (b.nvr > 1 ? 's' : ''), b.nvc && b.nvc + ' commercial'].filter(Boolean).join(', ') : null],
+    ['Sea reaches it at', b.fs != null ? fmt(b.fs, 1, 'm OD') : 'not within 6 m'], ['OPW 1% sea flood', b.cf100 != null ? (b.cf100 === 0 ? 'today' : `with ${fmt(b.cf100, 1)} m rise`) : null],
+    ['Heritage', b.niah ? `NIAH ${b.niah.rating}, ${b.niah.orig}${b.niah.from ? ' ' + b.niah.from : ''}` : null],
+    ['Planning', b.plan?.length ? `${b.plan.length} application${b.plan.length > 1 ? 's' : ''}, latest ${b.plan[0].y}: ${b.plan[0].cat}` : null]].filter((r) => r[1] != null);
+  y += 22;
+  for (const [k, v] of rows) {
+    y += 44; if (y > H - 60) break;
+    c.font = '28px Inter, system-ui, sans-serif'; c.fillStyle = '#9AA0A1'; c.fillText(k, 30, y);
+    c.fillStyle = '#ECEDEC'; const vx = 300; const n = wrapText(c, v, vx, y, W - vx - 30, 34, 2); y += (n - 1) * 34;
+  }
+  c.font = '22px Inter, system-ui, sans-serif'; c.fillStyle = '#63696B'; c.fillText('Point here and pull the trigger to close', 30, H - 26);
+  XRP.tex.upload();
+}
+function cardOpen(i) {
+  if (!XRP.card) cardBuild();
+  XRP.sel = i; cardDraw(i); XRP.card.enabled = true; selectBuilding(i);   // the browser panel and the orange outline follow
+  const b = info.data.buildings[i];
+  borough.getWorldTransform().transformPoint(XRP.top.set((b.box[0] + b.box[1]) / 2, (b.gr ?? 3) + (b.h ?? 6), (b.box[2] + b.box[3]) / 2), XRP.top);
+}
+function cardClose() { XRP.sel = -1; if (XRP.card) XRP.card.enabled = false; selectBuilding(null); }
+function setHover(i) {
+  if (i === XRP.hover) return; XRP.hover = i;
+  XRP.hl?.destroy(); XRP.hl = null;
+  if (i >= 0) XRP.hl = lineEntity('hover', outline(info.data.buildings[i], 0.6), info.mats.hover || (info.mats.hover = lineMat('reached', 0, 0.5, 0.004)));
+}
+const _ca2 = new pc.Vec3(), _cb2 = new pc.Vec3(), _cp2 = new pc.Vec3(), _hd = new pc.Vec3();
+function xrPickUpdate(rh, trig, onMenu) {
+  const on = !!(info.data && info.layers.buildings && rh);
+  if (!on) { setHover(-1); if (XRP.sel >= 0 && !info.layers.buildings) cardClose(); XRP.onCard = false; return false; }
+  const ar = xrKind === pc.XRTYPE_AR, k = table.getLocalScale().x || 1;
+  // keep the card where it can be read: in AR just above its building, in VR a metre in front of you towards it
+  if (XRP.sel >= 0) {
+    const head = camera.getPosition();
+    if (ar) XRP.card.setPosition(XRP.top.x, XRP.top.y + 0.13, XRP.top.z);
+    else { _hd.sub2(XRP.top, head).normalize(); XRP.card.setPosition(head.x + _hd.x * 1.1, head.y + _hd.y * 1.1 + 0.05, head.z + _hd.z * 1.1); }
+    const s = ar ? 0.5 : 1; XRP.card.setLocalScale(XRP.W * s, XRP.W * s, XRP.W * s);
+    XRP.card.lookAt(head, pc.Vec3.UP); XRP.card.rotateLocal(0, 180, 0);
+    app.drawLine(XRP.card.getPosition(), XRP.top, new pc.Color(0.88, 0.54, 0.36));
+  }
+  if (onMenu) { setHover(-1); XRP.onCard = false; return false; }
+  // is the ray on the card?
+  _ca2.copy(rh.getOrigin()); _cb2.copy(rh.getDirection());
+  XRP.onCard = false;
+  if (XRP.sel >= 0) {
+    _mi.copy(XRP.card.getWorldTransform()).invert(); _mi.transformPoint(_ca2, _mo); _mi.transformVector(_cb2, _md);
+    if (Math.abs(_md.z) > 1e-6) { const t = -_mo.z / _md.z, x = _mo.x + _md.x * t, y = _mo.y + _md.y * t;
+      if (t > 0 && Math.abs(x) <= 0.5 && Math.abs(y) <= 0.5 * XRP.H / XRP.W) XRP.onCard = true; }
+  }
+  if (XRP.onCard) { setHover(-1); if (trig) cardClose(); return true; }
+  // otherwise the building under the ray (as far as 300 m in VR, 3 m across the table in AR)
+  _cp2.copy(_cb2).mulScalar(ar ? 3 : 300).add(_ca2);
+  const i = rayBuilding(_ca2, _cp2);
+  setHover(i);
+  if (i >= 0) { if (trig) (i === XRP.sel ? cardClose() : cardOpen(i)); return true; }
+  return false;
+}
+app.xr.on('end', () => { cardClose(); setHover(-1); });
 
 // ---------------------------------------------------------------- WebXR
 let xrKind = null;
@@ -1111,7 +1204,12 @@ function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src
 app.on('update', (dt) => {
   lifeUpdate(dt); soundUpdate(dt);
   if (!app.xr.active) { flightUpdate(dt); updateOrbit(); return; }
-  vrMenuUpdate();
+  // the right hand's ray: the menu first, then buildings; while it is on either, the trigger doesn't teleport
+  const rh = app.xr.input.inputSources.find((s) => s.handedness === 'right');
+  let trig = rh?.gamepad ? pressed(rh, 0) : false;      // read every frame, so a trigger held from elsewhere doesn't click
+  if (rh && !rh.gamepad && XRP.pinch === rh) { trig = true; } XRP.pinch = null;
+  const onMenu = vrMenuUpdate(rh, trig), busy = xrPickUpdate(rh, onMenu ? false : trig, onMenu) || onMenu;
+  if (xrKind === pc.XRTYPE_VR) nav.enableTeleport = !busy;
   for (const src of app.xr.input.inputSources) {
     const gp = src.gamepad; if (!gp) continue;
     const left = src.handedness === 'left', x = gp.axes[2] || 0, y = gp.axes[3] || 0;
@@ -1139,7 +1237,7 @@ function startSite() {
 }
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { VRM, vrBuild, vrDraw, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
+window.__prop = { XRP, cardBuild, cardDraw, rayBuilding, VRM, vrBuild, vrDraw, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
 </script>
 </body>
 </html>
