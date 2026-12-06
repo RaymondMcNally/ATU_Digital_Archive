@@ -40,6 +40,9 @@
   - water: a moving water surface at "level" m OD, for where the scan's water is thin or missing. "file" is a mask image, one pixel
     per "cell" metres from (x0, z0), rows north to south: 0 = land, 1–255 = water (its distance from the shore, 255 = 24 m+).
     It fades out between "fade": [from, to] metres from the site's target. The Water button turns it off to show the scan's own water.
+  Site information (a site's "info": {"file": "info/<site>.json"}), made by tools/make_site_info.py from the As Water Arrives
+  town data: sewers (flowing downstream), water mains, electricity, buildings (tap one for its record) and a sea-level slider that
+  floods the 2 m ground model, connected to the sea, and lights the buildings the water reaches.
   Tour (a site's "tour" list): orbit keyframes {pan: [x, y, z] borough, yaw, pitch, dist, hold}; {proposal: true} frames the first proposal.
 -->
 <style>
@@ -76,6 +79,16 @@
   a { color: var(--teal) }
   .btn.ghost { background: transparent; color: var(--teal) }
   .btn.ghost[aria-pressed=true] { background: var(--teal); color: #fff }
+  #infoBox { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 10px; font-size: 13px }
+  #infoBox .lay { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 6px 0 }
+  #infoBox .lay label { display: flex; align-items: center; gap: 6px; cursor: pointer }
+  #infoBox .lay i { width: 14px; height: 4px; border-radius: 2px; display: inline-block }
+  #infoBox input[type=range] { width: 100% }
+  #infoCard { margin-top: 8px; border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; position: relative }
+  #infoCard h3 { margin: 0 0 2px; font: 500 15px/1.25 Inter, sans-serif; padding-right: 20px }
+  #infoCard dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0 0 } #infoCard dt { color: var(--mute) } #infoCard dd { margin: 0 }
+  #infoCard .x { position: absolute; right: 6px; top: 4px; border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--mute) }
+  #infoCard p { margin: 6px 0 0 } .dim { color: var(--mute); font-size: 12px }
   details { margin-top: 12px; font-size: 13px; color: var(--mute) } summary { cursor: pointer; color: var(--ink) }
 </style>
 </head>
@@ -97,6 +110,21 @@
   <div class="info" id="info" hidden></div>
   <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
   <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button><button class="btn ghost" id="water" aria-pressed="true" hidden>Water on</button></div>
+  <div id="infoBox" hidden>
+    <b>Site information</b> <span class="dim">from As Water Arrives</span>
+    <div class="lay">
+      <label><input type="checkbox" data-l="sewer"> <i style="background:#b65cff"></i> Sewers</label>
+      <label><input type="checkbox" data-l="water"> <i style="background:#2f9bff"></i> Water mains</label>
+      <label><input type="checkbox" data-l="electric"> <i style="background:#ffc629"></i> Electricity</label>
+      <label><input type="checkbox" data-l="buildings"> <i style="background:#fff"></i> Buildings</label>
+    </div>
+    <label for="sea" class="dim" id="seaLabel">Sea level: today</label>
+    <input type="range" id="sea" min="0.45" max="6" step="0.05" value="0.45">
+    <div id="seaNote" class="dim"></div>
+    <div id="infoCard" hidden></div>
+    <p class="dim" id="infoHint" style="margin:6px 0 0">With Buildings on, click a building for its record.</p>
+    <details style="margin-top:6px"><summary class="dim">Sources</summary><p class="dim" id="infoSrc" style="margin:4px 0 0"></p></details>
+  </div>
   <div id="status">Loading…</div>
   <details><summary>Controls</summary>
     <p><b>Browser:</b> drag to turn, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
@@ -104,6 +132,7 @@
     <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. A/X and B/Y as in VR.</p>
     <p><b>Sound</b> (where a site has it): the water, gulls and traffic come from where they are on the site, and the wind grows as you rise above it. Best with headphones. It starts when you enter VR; switch it off first if you'd rather not.</p>
     <p><b>Water</b> (where a site has it): moving water fills in where the scan's river is thin or missing. Switch it off to see the scan's own water.</p>
+    <p><b>Site information</b> (where a site has it): underground networks drawn on the ground (sewer flow moves downstream), electricity, and building records from the As Water Arrives town data. The sea-level slider floods everything below that level that the sea can reach. These are illustrations for discussion, not surveys or flood forecasts.</p>
     <p><b>Fly-through</b> (where a site has one): a guided camera flight around the site, ending on a proposal. Drag or scroll to take over at any time.</p>
   </details>
 </div>
@@ -247,7 +276,7 @@ async function openSite(s) {
   [scanE, clearedE, ...Object.values(loaded)].forEach((e) => e && e.destroy());
   for (const k of Object.keys(loaded)) delete loaded[k];
   scanE = clearedE = null; stopFlight();
-  renderList(); setMode('existing'); placeView(); soundForSite(); buildLife(s);
+  renderList(); setMode('existing'); placeView(); soundForSite(); buildLife(s); buildInfo(s);
   $('soundRow').hidden = !(s.sound || s.tour || s.life?.water); $('sound').hidden = !s.sound; $('tour').hidden = !s.tour; $('water').hidden = !s.life?.water;
   if (!app.xr.active) {                                // arrive from high above, like a drone settling over the site
     const end = orbitNow(); orbit.dist = end.dist * 2.4; orbit.pitch = 70; orbit.yaw = end.yaw - 50; flyTo([end], 4);
@@ -277,8 +306,9 @@ function updateOrbit() {
 let drag = null;
 const cv = $('c');
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
-cv.addEventListener('pointerdown', (e) => { stopFlight(); cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
-cv.addEventListener('pointerup', () => { drag = null; });
+cv.addEventListener('pointerdown', (e) => { clickAt = [e.clientX, e.clientY]; stopFlight(); cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
+let clickAt = null;
+cv.addEventListener('pointerup', (e) => { drag = null; if (clickAt && Math.hypot(e.clientX - clickAt[0], e.clientY - clickAt[1]) < 5 && e.button === 0) pickBuilding(e.clientX, e.clientY); clickAt = null; });
 const pts = new Map();
 cv.addEventListener('pointermove', (e) => {
   pts.set(e.pointerId, [e.clientX, e.clientY]);
@@ -538,6 +568,7 @@ function placeDocked(b) {
 }
 const _cp = new pc.Vec3(), _ca = new pc.Vec3(), _cb = new pc.Vec3();
 function lifeUpdate(dt) {
+  if (info.data) infoTick();
   if (!life.site || life.site !== site) return;
   if (waterMat && life.water?.enabled) waterMat.setParameter('uTime', (performance.now() / 1000) % 3600);
   // boats: one leaves the berth for the sea, the other comes in from the bay and takes its place
@@ -712,6 +743,199 @@ async function buildWater(s, W) {
 function waterButton() { $('water').setAttribute('aria-pressed', life.waterOn); $('water').textContent = life.waterOn ? 'Water on' : 'Water off'; }
 $('water').onclick = () => { life.waterOn = !life.waterOn; if (life.water) life.water.enabled = life.waterOn; waterButton(); };
 
+// ---------------------------------------------------------------- site information: networks, buildings and the sea from As Water Arrives
+const LINE_VS = `
+attribute vec3 aPosition; attribute vec3 aDir; attribute float aSide; attribute float aAlong;
+uniform mat4 matrix_model; uniform mat4 matrix_viewProjection; uniform vec3 view_position; uniform float uWidth; uniform float uPix;
+varying float vAlong; varying float vSide;
+void main() {
+  vec4 w = matrix_model * vec4(aPosition, 1.0);
+  vec3 d = normalize(mat3(matrix_model) * aDir), v = normalize(view_position - w.xyz), sd = cross(d, v);
+  float ls = length(sd); sd = ls > 1e-4 ? sd / ls : vec3(1.0, 0.0, 0.0);
+  float k = length(matrix_model[0].xyz), wd = max(uWidth * k, length(view_position - w.xyz) * uPix);   // never thinner than a few pixels
+  w.xyz += sd * aSide * wd * 0.5; vAlong = aAlong; vSide = aSide;
+  gl_Position = matrix_viewProjection * w;
+}`;
+const LINE_FS = `
+uniform vec3 uColour; uniform float uTime; uniform float uMode; uniform float uSpeed;
+varying float vAlong; varying float vSide;
+void main() {
+  vec3 c = uColour;
+  if (uMode > 0.5 && uMode < 1.5) {                    // flow: bright pulses travelling along the line
+    float ph = fract((vAlong - uTime * uSpeed) / 8.0);
+    c = mix(c * 0.7, vec3(1.0), (smoothstep(0.0, 0.12, ph) * (1.0 - smoothstep(0.18, 0.4, ph))) * 0.75);
+  } else if (uMode > 1.5) {                            // dashed (underground cable, unknown direction)
+    if (fract(vAlong / 3.0) > 0.6) discard;
+  }
+  gl_FragColor = vec4(c * (0.8 + 0.2 * (1.0 - abs(vSide))), 1.0);
+}`;
+const INFO_COL = { sewer: [0.71, 0.36, 1], water: [0.18, 0.61, 1], electric: [1, 0.78, 0.16], buildings: [1, 1, 1], reached: [0.45, 0.8, 1], pick: [1, 0.55, 0.2] };
+const info = { site: null, data: null, layers: {}, ents: {}, mats: {}, sel: null, grid: null, ground: null, flood: null, level: 0.45 };
+function lineMat(key, mode, width, pix, speed) {
+  const m = new pc.ShaderMaterial({ uniqueName: 'archiveLine', vertexGLSL: LINE_VS, fragmentGLSL: LINE_FS,
+    attributes: { aPosition: pc.SEMANTIC_POSITION, aDir: pc.SEMANTIC_ATTR8, aSide: pc.SEMANTIC_ATTR9, aAlong: pc.SEMANTIC_ATTR10 } });
+  m.cull = pc.CULLFACE_NONE;
+  m.setParameter('uColour', INFO_COL[key]); m.setParameter('uMode', mode); m.setParameter('uWidth', width); m.setParameter('uPix', pix); m.setParameter('uSpeed', speed || 0); m.setParameter('uTime', 0);
+  m.update(); info.mats[key + mode + width] = m; return m;
+}
+function lineEntity(name, lines, mat) {                // lines: [[x, y, z], ...] polylines, drawn as ribbons that face the camera
+  const P = [], D = [], S = [], A = [], I = [];
+  for (const L of lines) {
+    let along = 0;
+    for (let i = 0; i < L.length - 1; i++) {
+      const a = L[i], b = L[i + 1], d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], len = Math.hypot(...d); if (len < 1e-3) continue;
+      const n = P.length / 3;
+      for (const [p, sd, al] of [[a, -1, along], [a, 1, along], [b, -1, along + len], [b, 1, along + len]]) { P.push(...p); D.push(...d); S.push(sd); A.push(al); }
+      I.push(n, n + 1, n + 2, n + 1, n + 3, n + 2); along += len;
+    }
+  }
+  if (!I.length) return null;
+  const mesh = new pc.Mesh(app.graphicsDevice);
+  mesh.setPositions(new Float32Array(P)); mesh.setVertexStream(pc.SEMANTIC_ATTR8, new Float32Array(D), 3);
+  mesh.setVertexStream(pc.SEMANTIC_ATTR9, new Float32Array(S), 1); mesh.setVertexStream(pc.SEMANTIC_ATTR10, new Float32Array(A), 1);
+  mesh.setIndices(new Uint32Array(I)); mesh.update(pc.PRIMITIVE_TRIANGLES);
+  const e = new pc.Entity(name); e.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, mat)], castShadows: false, receiveShadows: false });
+  borough.addChild(e); return e;
+}
+const UP = 0.45;                                       // draw networks a little above the ground model so the scan's ground doesn't hide them
+const poly3 = (c, y, up = UP) => { const o = []; for (let i = 0; i < c.length; i += 2) o.push([c[i], (y ? y[i / 2] : 0) + up, c[i + 1]]); return o; };
+const post = (p, h) => [[p[0], p[1] + UP, p[2]], [p[0], p[1] + UP + h, p[2]]];
+function teardownInfo() { Object.values(info.ents).flat().forEach((e) => e && e.destroy()); info.ents = {}; info.sel = null; info.flood = null; info.data = null; info.site = null; $('infoCard').hidden = true; }
+async function buildInfo(s) {
+  teardownInfo(); $('infoBox').hidden = !s.info; if (!s.info) return;
+  info.site = s;
+  let D = null; try { D = await (await fetch('../models/' + s.info.file)).json(); } catch { }
+  if (info.site !== s || !D) return;
+  info.data = D;
+  $('infoSrc').textContent = ['sewer', 'water', 'electric', 'buildings'].map((k) => D.sources[k]).filter(Boolean).join(' ');
+  // sewers: pipes with a known direction flow downstream, the rest are plain; manholes and outfalls as short posts
+  const flow = D.sewer.pipes.filter((p) => p.f).map((p) => poly3(p.c, p.y)), still = D.sewer.pipes.filter((p) => !p.f).map((p) => poly3(p.c, p.y));
+  info.ents.sewer = [lineEntity('sewer', flow, lineMat('sewer', 1, 0.7, 0.003, 1.2)), lineEntity('sewer', still, lineMat('sewer', 0, 0.7, 0.003)),
+    lineEntity('manholes', [...D.sewer.manholes.map((p) => post(p, 1.2)), ...D.sewer.outfalls.map((p) => post(p, 4)), ...D.sewer.weirs.map((p) => post(p, 2.5))], lineMat('sewer', 0, 0.4, 0.002))];
+  info.ents.water = [lineEntity('water', D.water.pipes.map((p) => poly3(p.c, p.y, UP + 0.15)), lineMat('water', 1, 0.55, 0.0025, 0.5))];
+  info.ents.electric = [lineEntity('cables', D.electric.lines.map((l) => poly3(l.c, l.y, UP + 0.3)), lineMat('electric', 2, 0.6, 0.0025)),
+    lineEntity('elec-points', [...D.electric.points.map(([k, x, y, z]) => post([x, y, z], k === 'pole' ? 7 : k === 'pylon' ? 18 : 2.5)), ...D.electric.subs.map((t) => post(t.p, 4))], lineMat('electric', 0, 0.5, 0.0025))];
+  // buildings: an index for clicking, outlines made on demand
+  info.grid = new Map(); const cell = 10;
+  D.buildings.forEach((b, i) => {
+    const r = b.r[0]; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (let k = 0; k < r.length; k += 2) { x0 = Math.min(x0, r[k]); x1 = Math.max(x1, r[k]); z0 = Math.min(z0, r[k + 1]); z1 = Math.max(z1, r[k + 1]); }
+    b.box = [x0, x1, z0, z1];
+    for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
+      const k = gx + ',' + gz; if (!info.grid.has(k)) info.grid.set(k, []); info.grid.get(k).push(i);
+    }
+  });
+  info.ents.buildings = [lineEntity('buildings', D.buildings.flatMap((b) => outline(b)), lineMat('buildings', 0, 0.25, 0.0012))];
+  // the ground model for the sea
+  try { info.ground = new Int16Array(await (await fetch('../models/' + s.info.file.replace(/[^/]+$/, '') + D.ground.file)).arrayBuffer()); } catch { info.ground = null; }
+  $('infoHint').hidden = false;
+  document.querySelectorAll('#infoBox [data-l]').forEach((c) => { c.checked = !!info.layers[c.dataset.l]; });
+  applyInfo(); setSea(+$('sea').value);
+}
+function outline(b, up = 0.3) {                        // roof ring, ground ring and corner posts of a building
+  const out = [], top = (b.gr ?? 3) + (b.h ?? 6), base = b.gr ?? 3;
+  for (const r of b.r) {
+    const ring = (y) => { const o = []; for (let k = 0; k < r.length; k += 2) o.push([r[k], y, r[k + 1]]); return o; };
+    out.push(ring(top + up));
+    if (r.length <= 24) for (let k = 0; k < r.length - 2; k += 2) out.push([[r[k], base, r[k + 1]], [r[k], top + up, r[k + 1]]]);
+  }
+  return out;
+}
+function applyInfo() {
+  for (const [k, es] of Object.entries(info.ents)) {
+    const on = k === 'reached' || k === 'pick' || k === 'flood' ? true : !!info.layers[k];
+    (es || []).forEach((e) => e && (e.enabled = on));
+  }
+}
+document.querySelectorAll('#infoBox [data-l]').forEach((c) => c.onchange = () => { info.layers[c.dataset.l] = c.checked; applyInfo(); if (c.dataset.l === 'buildings' && !c.checked) selectBuilding(null); });
+function infoTick() { const t = (performance.now() / 1000) % 3600; for (const m of Object.values(info.mats)) m.setParameter('uTime', t); }
+
+// clicking a building: walk along the ray until it is inside a footprint, below its roof
+const _ra = new pc.Vec3(), _rb = new pc.Vec3(), _ri = new pc.Mat4();
+function pickBuilding(px, py) {
+  if (!info.data || !info.layers.buildings || app.xr.active) return;
+  const r = cv.getBoundingClientRect();
+  camera.camera.screenToWorld(px - r.left, py - r.top, camera.camera.nearClip, _ra);
+  camera.camera.screenToWorld(px - r.left, py - r.top, 2000, _rb);
+  _ri.copy(borough.getWorldTransform()).invert(); _ri.transformPoint(_ra, _ra); _ri.transformPoint(_rb, _rb);
+  const len = _ra.distance(_rb), D = info.data.buildings;
+  for (let t = 0; t < len; t += 0.5) {
+    const u = t / len, x = _ra.x + (_rb.x - _ra.x) * u, y = _ra.y + (_rb.y - _ra.y) * u, z = _ra.z + (_rb.z - _ra.z) * u;
+    if (y < -2) break;
+    const ids = info.grid.get(Math.floor(x / 10) + ',' + Math.floor(z / 10)); if (!ids) continue;
+    for (const i of ids) {
+      const b = D[i]; if (x < b.box[0] || x > b.box[1] || z < b.box[2] || z > b.box[3]) continue;
+      if (y > (b.gr ?? 3) + (b.h ?? 6) + 0.5 || !inArea(pairs(b.r[0]), x, z)) continue;
+      return selectBuilding(i);
+    }
+  }
+  selectBuilding(null);
+}
+const pairs = (r) => { const o = []; for (let k = 0; k < r.length; k += 2) o.push([r[k], r[k + 1]]); return o; };
+const fmt = (v, d = 0, u = '') => v == null ? '—' : Number(v).toLocaleString('en-IE', { maximumFractionDigits: d, minimumFractionDigits: d }) + (u ? ' ' + u : '');
+const RC = { 1: 'land won from the sea before 1837 (behind the Ballast Wall)', 2: 'land won from the sea 1837–1910 (the Deepwater causeway)', 3: 'land won from the sea after 1940 (the Upper Flat)' };
+function selectBuilding(i) {
+  info.ents.pick?.forEach((e) => e.destroy()); info.ents.pick = null;
+  if (i == null) { $('infoCard').hidden = true; return; }
+  const b = info.data.buildings[i];
+  info.ents.pick = [lineEntity('pick', outline(b, 0.5), lineMat('pick', 0, 0.6, 0.004))];
+  const name = b.kn || b.niah?.name || b.fn || (b.u ? b.u[0].toUpperCase() + b.u.slice(1) : 'Building');
+  const rows = [['Use', b.fn && b.u ? `${b.fn} (${b.u})` : b.fn || b.u], ['Height', b.h != null ? fmt(b.h, 1, 'm') + (b.h_est ? ' (estimated)' : '') : null], ['Footprint', fmt(b.fp, 0, 'm²')],
+    ['Ground level', fmt(b.gr, 1, 'm OD')], ['Homes', b.nr ? fmt(b.nr) : null], ['Commercial units', b.nc ? fmt(b.nc) : null], ['Vacant', (b.nvr || b.nvc) ? [b.nvr && b.nvr + ' home' + (b.nvr > 1 ? 's' : ''), b.nvc && b.nvc + ' commercial'].filter(Boolean).join(', ') : null],
+    ['Under construction', b.uc ? 'yes' : null], ['Zoning', b.z],
+    ['Sea reaches it at', b.fs != null ? fmt(b.fs, 1, 'm OD') : 'not within 6 m'], ['OPW 1-in-100-year sea flood', b.cf100 != null ? (b.cf100 === 0 ? 'reaches it today' : `reaches it with ${fmt(b.cf100, 1)} m of sea-level rise`) : null],
+    ['OPW river flood zone', b.op ? b.op + '% a year' : null], ['Distance to water', fmt(b.dw, 0, 'm')],
+    ['Nearest SAC or SPA', b.pz != null ? (b.pz === 0 ? 'inside one' : 'within ' + b.pz + ' m') : null]].filter((r) => r[1] != null && r[1] !== '—');
+  const n = b.niah, pl = b.plan || [];
+  $('infoCard').innerHTML = `<button type="button" class="x" aria-label="Close">×</button><h3>${esc(name)}</h3>` +
+    (b.rc ? `<span class="dim">On ${esc(RC[b.rc])}</span>` : '') +
+    `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` +
+    (n ? `<p><b>Heritage:</b> NIAH ${esc(n.rating)} rating · ${esc(n.orig)}${n.from ? ', ' + esc(n.from) + (n.to && n.to !== n.from ? '–' + esc(n.to) : '') : ''}. ${esc((n.desc || '').slice(0, 260))}${(n.desc || '').length > 260 ? '…' : ''} <a href="${esc(n.url)}" target="_blank" rel="noopener">Record</a></p>` : '') +
+    (pl.length ? `<p><b>Planning:</b></p>` + pl.map((a) => `<p class="dim" style="margin:2px 0 0">${esc(a.y)} · ${esc(a.cat)} · <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.app)}</a><br>${esc((a.d || '').slice(0, 140))}${(a.d || '').length > 140 ? '…' : ''}</p>`).join('') : '') +
+    `<p class="dim">${esc(info.data.sources.buildings)}</p>`;
+  $('infoCard').hidden = false; $('infoCard').querySelector('.x').onclick = () => selectBuilding(null);
+}
+
+// the sea-level slider: water over every ground cell below the level that the sea can reach, and the buildings it reaches
+let seaTimer = 0;
+$('sea').oninput = () => { const v = +$('sea').value; $('seaLabel').textContent = v <= 0.46 ? 'Sea level: today' : `Sea level: ${v.toFixed(2)} m OD`; clearTimeout(seaTimer); seaTimer = setTimeout(() => setSea(v), 120); };
+function setSea(L) {
+  info.level = L; info.ents.flood?.forEach((e) => e.destroy()); info.ents.reached?.forEach((e) => e && e.destroy()); info.ents.flood = info.ents.reached = null;
+  if (!info.data) return;
+  if (L <= 0.46 || !info.ground || !waterMat) { $('seaNote').textContent = ''; if (life.water) life.water.enabled = life.waterOn; return; }
+  const G = info.data.ground, w = G.w, h = G.h, g = info.ground, cm = L * 100;
+  // flood fill from the river (the water mask's cells) through every cell below the level
+  const wet = new Uint8Array(w * h), q = [];
+  const seed = (x, z) => { const i = Math.round((x - G.x0) / G.cell), j = Math.round((z - G.z0) / G.cell); if (i >= 0 && j >= 0 && i < w && j < h) { wet[j * w + i] = 1; q.push(j * w + i); } };
+  (info.site.info.sea || [[1720, -2650]]).forEach(([x, z]) => seed(x, z));
+  while (q.length) {
+    const k = q.pop(), i = k % w, j = (k / w) | 0;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= w || b >= h) continue;
+      const n = b * w + a; if (!wet[n] && g[n] < cm) { wet[n] = 1; q.push(n); }
+    }
+  }
+  // mesh: one quad per wet cell, centred on the cell; the shore (cells next to dry ones) fades and foams
+  const pos = [], shore = [], idx = [], half = G.cell / 2;
+  const dryNear = (i, j) => { for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const x = i + a, y = j + b; if (x < 0 || y < 0 || x >= w || y >= h || !wet[y * w + x]) return Math.max(Math.abs(a), Math.abs(b)); } return 3; };
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (wet[j * w + i]) {
+    const x = G.x0 + i * G.cell, z = G.z0 + j * G.cell, n = pos.length / 3, sh = dryNear(i, j) / 12;
+    pos.push(x - half, L, z - half, x + half, L, z - half, x + half, L, z + half, x - half, L, z + half); shore.push(sh, sh, sh, sh);
+    idx.push(n, n + 3, n + 1, n + 1, n + 3, n + 2);
+  }
+  if (!idx.length) return;
+  const mesh = new pc.Mesh(app.graphicsDevice);
+  mesh.setPositions(new Float32Array(pos)); mesh.setVertexStream(pc.SEMANTIC_ATTR8, new Float32Array(shore), 1);
+  mesh.setIndices(new Uint32Array(idx)); mesh.update(pc.PRIMITIVE_TRIANGLES);
+  const e = new pc.Entity('flood'); e.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, waterMat)], castShadows: false, receiveShadows: false });
+  borough.addChild(e); info.ents.flood = [e];
+  // buildings the sea reaches at this level (the town model's own "sea reaches it at" value)
+  const hit = info.data.buildings.filter((b) => b.fs != null && b.fs <= L + 1e-6);
+  info.ents.reached = [lineEntity('reached', hit.flatMap((b) => outline(b, 0.4)), lineMat('reached', 0, 0.45, 0.003))];
+  const homes = hit.reduce((a, b) => a + (b.nr || 0), 0), shops = hit.reduce((a, b) => a + (b.nc || 0), 0);
+  $('seaNote').textContent = `${hit.length} of ${info.data.buildings.length} buildings here reached${homes ? `, ${homes} home${homes > 1 ? 's' : ''}` : ''}${shops ? `, ${shops} commercial unit${shops > 1 ? 's' : ''}` : ''}. A reconstruction on the 2 m ground model, not a flood forecast.`;
+}
+
 // ---------------------------------------------------------------- camera flights: eased moves between orbit keyframes
 let flight = null;
 const orbitNow = () => ({ yaw: orbit.yaw, pitch: orbit.pitch, dist: orbit.dist, pan: orbit.pan.clone() });
@@ -813,7 +1037,7 @@ function startSite() {
 }
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
+window.__prop = { info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
 </script>
 </body>
 </html>
