@@ -1055,7 +1055,25 @@
      "dist": 220,
      "hold": 0
     }
-   ]
+   ],
+   "info": {
+    "file": "info/sligo-docks.json",
+    "sea": [
+     [
+      1720,
+      -2650
+     ],
+     [
+      1680,
+      -2740
+     ],
+     [
+      1600,
+      -2800
+     ]
+    ],
+    "note": "made with tools/make_site_info.py from the As Water Arrives data (a 300 m circle round the target; ground model 400 m). sea: points in the river that the sea-level slider floods from."
+   }
   },
   {
    "id": "student-union",
