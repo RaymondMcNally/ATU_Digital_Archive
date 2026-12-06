@@ -1,0 +1,5 @@
+Cars for the Sligo Docks proposals page
+
+car_white.sog, car_silver.sog, car_dark.sog: three cars parked in the scan's car park, cut out of
+"Sligo Docks Site 2026" (CRUTH, CC BY 4.0), the same licence as the scan. Each is re-centred with its
+wheels at y = 0 and its front facing −Z, and is driven along the routes in proposals.json.
