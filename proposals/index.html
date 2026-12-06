@@ -18,7 +18,8 @@
 
   Controls
   - Browser: drag to turn, right-drag or Shift+drag to pan, scroll or pinch to zoom.
-  - VR (full size, standing in the street): left stick to walk, right stick to turn; A or X switches
+  - VR (full size, standing in the street): the viewer's controls (trigger to teleport, left stick to glide,
+    right stick to turn in 45° steps or step up/down); A or X switches
     Existing / Proposed; B or Y shows the next proposal.
   - AR (tabletop model): right stick turns the model, left stick up/down scales it; A/X and B/Y as in VR.
 -->
@@ -77,14 +78,18 @@
   <div id="status">Loading…</div>
   <details><summary>Controls</summary>
     <p><b>Browser:</b> drag to turn, right-drag or Shift-drag to pan, scroll or pinch to zoom.</p>
-    <p><b>VR:</b> you stand in the street at full size. Left stick to walk, right stick to turn. A or X switches Existing and Proposed; B or Y shows the next proposal.</p>
+    <p><b>VR:</b> you stand in the street at full size, with the same controls as the catalogue's viewer: point and pull the trigger to teleport, left stick to glide, right stick left/right to turn, up/down to step up or down. A or X switches Existing and Proposed; B or Y shows the next proposal.</p>
     <p><b>AR:</b> the site sits on a table in front of you. Right stick turns it, left stick up and down scales it. A/X and B/Y as in VR.</p>
   </details>
 </div>
 <div id="closed"><div><h2>Proposals are in preparation</h2><p>This part of the Design Archive is not open yet.</p><p><a href="../">Back to the Design Archive</a></p></div></div>
 
+<script type="importmap">{ "imports": { "playcanvas": "https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs" } }</script>
 <script type="module">
-import * as pc from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs';
+import * as pc from 'playcanvas';
+// the same headset controls as the catalogue's viewer: PlayCanvas's own XR navigation and controller scripts
+import { XrNavigation } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-navigation.mjs';
+import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-controllers.mjs';
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search), PREVIEW = params.has('preview');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -114,6 +119,11 @@ const camera = new pc.Entity('camera');
 const SKY = new pc.Color(0.063, 0.071, 0.075, 1);
 camera.addComponent('camera', { clearColor: SKY, nearClip: 0.1, farClip: 4000, fov: 50 });
 rig.addChild(camera);
+rig.addComponent('script');
+rig.script.create(XrControllers);
+const nav = rig.script.create(XrNavigation);       // trigger: teleport · left stick: glide · right stick: 45° turn, step up/down
+const navOn = (on) => { nav.enableTeleport = nav.enableMove = nav.enableSnapVertical = on; };
+navOn(false);                                        // on only in VR (tabletop AR keeps its own model controls)
 const sun = new pc.Entity('sun'); sun.addComponent('light', { type: 'directional', intensity: 1.1, color: new pc.Color(1, .97, .92) }); sun.setEulerAngles(50, 30, 0); app.root.addChild(sun);
 const table = new pc.Entity('table'); app.root.addChild(table);
 const world = new pc.Entity('world'); table.addChild(world);
@@ -276,6 +286,7 @@ $('vr').onclick = () => startXR(pc.XRTYPE_VR);
 $('ar').onclick = () => startXR(pc.XRTYPE_AR);
 app.xr.on('start', () => {
   $('panel').hidden = true; rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0);
+  navOn(xrKind === pc.XRTYPE_VR);
   if (xrKind === pc.XRTYPE_VR) {                      // full size, standing at the site's street-level viewpoint
     const s = (mode === 'proposed' && current && current.stand) || site.stand || [site.target[0], site.target[1], site.target[2] + 30];
     world.setLocalPosition(-s[0], -s[1], -s[2]); table.setLocalScale(1, 1, 1); table.setPosition(0, 0, 0);
@@ -285,10 +296,9 @@ app.xr.on('start', () => {
     table.setLocalScale(k, k, k); table.setPosition(0, 0.8, -1);
   }
 });
-app.xr.on('end', () => { $('panel').hidden = false; app.scene.gsplat && (app.scene.gsplat.splatBudget = DESK_BUDGET); camera.camera.clearColor = SKY; placeView(); });
+app.xr.on('end', () => { navOn(false); rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0); $('panel').hidden = false; app.scene.gsplat && (app.scene.gsplat.splatBudget = DESK_BUDGET); camera.camera.clearColor = SKY; placeView(); });
 const wasDown = new Map();
 function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src.id + ':' + i, w = wasDown.get(k); wasDown.set(k, d); return d && !w; }
-let snapReady = true;
 app.on('update', (dt) => {
   if (!app.xr.active) { updateOrbit(); return; }
   for (const src of app.xr.input.inputSources) {
@@ -297,14 +307,7 @@ app.on('update', (dt) => {
     if (pressed(src, 4)) { if (mode === 'proposed') setMode('existing'); else $('mProposed').onclick(); }
     if (pressed(src, 5)) { const L = siteProposals(); if (L.length) choose(L[(L.indexOf(current) + 1) % L.length]); }
     if (xrKind === pc.XRTYPE_VR) {
-      if (left && Math.hypot(x, y) > 0.2) {           // walk where you are looking
-        const f = camera.forward.clone(); f.y = 0; f.normalize(); const r = camera.right.clone(); r.y = 0; r.normalize();
-        rig.translate(f.mulScalar(-y * 2.5 * dt).add(r.mulScalar(x * 2.5 * dt)));
-      }
-      if (!left) {                                    // snap turn 30° around your head
-        if (Math.abs(x) > 0.7 && snapReady) { snapReady = false; const h = camera.getPosition().clone(); rig.rotateLocal(0, x > 0 ? -30 : 30, 0); const h2 = camera.getPosition(); rig.translate(h.sub(h2)); }
-        if (Math.abs(x) < 0.3) snapReady = true;
-      }
+      // moving and turning are the XrNavigation script's, as in the viewer
     } else {
       if (!left && Math.abs(x) > 0.2) table.rotateLocal(0, -x * 60 * dt, 0);
       if (left && Math.abs(y) > 0.2) { const s = table.getLocalScale().x * (1 - y * dt); table.setLocalScale(s, s, s); }

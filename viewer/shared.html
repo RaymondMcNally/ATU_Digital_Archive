@@ -38,7 +38,9 @@
 
   Controls in a headset (Touch controllers)
     Trigger (hold)          grab the model and move/turn it with your hand
-    Thumbstick left/right   turn the model      Thumbstick up/down   scale the model
+    Both triggers           scale the model (pull apart / push together)
+    Left stick              glide (the model slides past you)
+    Right stick left/right  turn 45° around you   Right stick up/down   step 0.5 m (2 m with the grip)
     Grip (tape marks only)  record mark A, then mark B      B / Y    line up again
   Each other device in the room appears as a small coloured block, so you can check the alignment.
 
@@ -130,15 +132,17 @@
     <p><b>Host first.</b> Open this page on the presenter's laptop or tablet and press Join before anyone else. That device chooses the model and moves it with the buttons above.</p>
     <p><b>Headsets.</b> Open the same page, use the same room code, press Join, then Enter shared AR. A small coloured block shows where each other person is.</p>
     <p><b>Tape marks.</b> If the host chose tape marks: touch the front of your controller to mark A on the floor and squeeze the grip, then do the same at mark B. The model stands over mark A. Press B or Y to line up again.</p>
-    <p><b>In a headset.</b> Hold the trigger to grab and move the model. Push the thumbstick left or right to turn it, and up or down to scale it. Everyone sees your changes.</p>
+    <p><b>In a headset.</b> The same feel as the catalogue's viewer, but you move the shared model so everyone stays together: hold the trigger to grab and move it, hold both triggers and pull apart or together to scale it, left stick to glide, right stick left/right to turn 45°, up/down to step up or down (hold the grip for bigger steps). Everyone sees your changes.</p>
   </details>
 </div>
 
 <div id="wallCap"><div class="t" id="wcTitle">ATU Digital Archive</div><div class="a" id="wcBy">Shared room</div><div class="s" id="wcStatus">Connecting …</div></div>
 
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="importmap">{ "imports": { "playcanvas": "https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs" } }</script>
 <script type="module">
-import * as pc from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs';
+import * as pc from 'playcanvas';
+import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-controllers.mjs';   // controllers drawn in your hands, as in the viewer
 
 const $ = (id) => document.getElementById(id);
 const params = new URL(location.href).searchParams;
@@ -175,6 +179,7 @@ const CLEAR_AR = new pc.Color(0, 0, 0, 0), CLEAR_VR = new pc.Color(0.07, 0.07, 0
 camera.addComponent('camera', { clearColor: CLEAR_AR, nearClip: 0.05, farClip: 200 });
 camera.setPosition(0, 1.6, 2);
 rig.addChild(camera);
+rig.addComponent('script'); rig.script.create(XrControllers);
 
 // room = the frame every device agrees on. With the shared space it is the XR origin; with tape
 // marks it sits on mark A, its +x axis pointing at mark B. Everything sent over the network is in it.
@@ -682,17 +687,49 @@ app.xr.on('end', () => {
   camera.camera.clearColor = CLEAR_AR; status(statusLine());
 });
 
-// grab with the trigger, turn/scale with the thumbstick, B/Y to line up again
+// Controls, matched to the catalogue viewer's but driving the one shared model, so everyone stays
+// lined up with the room: trigger (one hand) grabs and moves the model; both triggers scale it;
+// left stick glides (the model slides past you); right stick left/right turns 45° around you,
+// up/down steps 0.5 m (2 m with the grip held); B/Y lines up with the tape marks again.
 let grab = null;                                      // { src, offPos, offRot }
-app.xr.input.on('selectstart', (src) => {
-  if (!src.grip && !src.hand) return;
+const holding = new Set();                            // input sources with the trigger down
+let pinch = null;                                     // { d0, s0, mid0 } while both triggers are held
+function startGrab(src) {
   const cRot = src.getRotation(), cPos = src.getPosition();
   const inv = cRot.clone().invert();
-  const offPos = inv.transformVector(modelRoot.getPosition().clone().sub(cPos));
-  const offRot = inv.clone().mul(modelRoot.getRotation());
-  grab = { src, offPos, offRot };
+  grab = { src, offPos: inv.transformVector(modelRoot.getPosition().clone().sub(cPos)), offRot: inv.clone().mul(modelRoot.getRotation()) };
+}
+function startPinch() {
+  const [a, b] = [...holding]; const pa = a.getPosition(), pb = b.getPosition();
+  const mid = pa.clone().add(pb).mulScalar(0.5);
+  pinch = { a, b, d0: Math.max(pa.distance(pb), 0.02), s0: modelRoot.getLocalScale().x, mid0: mid, p0: modelRoot.getPosition().clone() };
+  grab = null;
+}
+app.xr.input.on('selectstart', (src) => {
+  if (!src.grip && !src.hand) return;
+  holding.add(src);
+  if (holding.size >= 2) startPinch(); else startGrab(src);
 });
-app.xr.input.on('selectend', (src) => { if (grab && grab.src === src) { grab = null; hasPlacedOnce = true; broadcastModel(); } });
+app.xr.input.on('selectend', (src) => {
+  holding.delete(src);
+  if (pinch) { pinch = null; if (holding.size === 1) startGrab([...holding][0]); }
+  else if (grab && grab.src === src) grab = null;
+  hasPlacedOnce = true; broadcastModel();
+});
+const snapReady = new Map();                          // per controller and axis: the stick has come back to centre
+function snapOnce(src, axis, v) {                     // a flick past 0.5 fires once until the stick returns under 0.25
+  const k = src.id + axis, ready = snapReady.get(k) !== false;
+  if (Math.abs(v) < 0.25) { snapReady.set(k, true); return 0; }
+  if (Math.abs(v) > 0.5 && ready) { snapReady.set(k, false); return Math.sign(v); }
+  return 0;
+}
+function turnModelAroundMe(deg) {                     // as the viewer turns you about your head, turn the model the other way
+  const head = camera.getPosition(); head.y = 0;
+  const q = new pc.Quat().setFromEulerAngles(0, deg, 0);
+  const rel = modelRoot.getPosition().clone().sub(head);
+  modelRoot.setPosition(head.clone().add(q.transformVector(rel)));
+  modelRoot.setRotation(q.clone().mul(modelRoot.getRotation()));
+}
 
 let lastHeadSent = 0, lastModelSent = 0, previewAngle = 0;
 const bWasDown = new Map();
@@ -709,6 +746,16 @@ app.on('update', (dt) => {
   }
   let changed = false;
 
+  if (pinch) {                                         // both triggers: pull apart to enlarge, together to shrink, about the hands' midpoint
+    const pa = pinch.a.getPosition(), pb = pinch.b.getPosition();
+    if (pa && pb) {
+      const k = Math.min(Math.max(pa.distance(pb) / pinch.d0, 0.02), 50), s2 = Math.min(Math.max(pinch.s0 * k, 0.001), 50), f = s2 / pinch.s0;
+      const mid = pa.clone().add(pb).mulScalar(0.5);
+      modelRoot.setLocalScale(s2, s2, s2);
+      modelRoot.setPosition(mid.clone().add(pinch.p0.clone().sub(pinch.mid0).mulScalar(f)));
+      changed = true;
+    }
+  }
   if (grab) {
     const cRot = grab.src.getRotation(), cPos = grab.src.getPosition();
     if (cRot && cPos) {
@@ -720,10 +767,20 @@ app.on('update', (dt) => {
   for (const src of app.xr.input.inputSources) {
     const gp = src.gamepad;
     if (!gp) continue;
-    if (gp.axes.length >= 4) {
+    if (gp.axes.length >= 4 && !pinch) {
       const x = gp.axes[2], y = gp.axes[3];
-      if (Math.abs(x) > 0.2) { const q = new pc.Quat().setFromEulerAngles(0, -x * 60 * dt, 0); modelRoot.setLocalRotation(q.mul(modelRoot.getLocalRotation().clone())); changed = true; }
-      if (Math.abs(y) > 0.2) { const s = modelRoot.getLocalScale().x * (1 - y * dt); const c = Math.min(Math.max(s, 0.001), 50); modelRoot.setLocalScale(c, c, c); changed = true; }
+      if (src.handedness === 'left') {                // glide: the model slides the other way, 1.5 m/s like the viewer
+        if (Math.hypot(x, y) > 0.1) {
+          const f = camera.forward.clone(); f.y = 0; f.normalize(); const r = camera.right.clone(); r.y = 0; r.normalize();
+          modelRoot.setPosition(modelRoot.getPosition().clone().sub(f.mulScalar(-y * 1.5 * dt).add(r.mulScalar(x * 1.5 * dt))));
+          changed = true;
+        }
+      } else {
+        const t = snapOnce(src, 'x', x);              // 45° steps around you
+        if (t) { turnModelAroundMe(t * 45); changed = true; }
+        const v = snapOnce(src, 'y', y);              // step up (stick up) / down by 0.5 m, 2 m with the grip held
+        if (v) { const boost = !!gp.buttons[1]?.pressed && !calib.step; const p = modelRoot.getPosition(); p.y += v * (boost ? 2 : 0.5); modelRoot.setPosition(p); changed = true; }
+      }
     }
     const down = !!gp.buttons[5]?.pressed;            // B / Y: line up with the tape marks again
     if (down && !bWasDown.get(src) && alignMode === 'marks' && app.xr.type === pc.XRTYPE_AR) startCalibration();
