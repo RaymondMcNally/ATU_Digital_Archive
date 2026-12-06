@@ -646,6 +646,24 @@
       28
      ],
      "speed": 8
+    },
+    "water": {
+     "dir": "animation/sligo-docks",
+     "file": "water.png",
+     "level": 0.45,
+     "cell": 4,
+     "x0": 1025,
+     "z0": -3225,
+     "note": "water.png: one pixel per 4 m cell, rows north to south from (x0, z0); 0 = land, 1-255 = water (distance from the shore, 255 = 24 m or more). Made from the OPW 2 m DTM below 1.5 m OD. Level = the river in the scan.",
+     "colour": [
+      0.17,
+      0.22,
+      0.22
+     ],
+     "fade": [
+      260,
+      380
+     ]
     }
    },
    "tour": [
