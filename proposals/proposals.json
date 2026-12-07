@@ -1150,6 +1150,20 @@
     7.4,
     -2774
    ]
+  },
+  {
+   "site": "sligo-docks",
+   "title": "Planning application: 12 homes at Lyons Terrace, Finisklin Road",
+   "student": "OBFA Architects (planning drawings)",
+   "consent": true,
+   "year": "2026",
+   "file": "models/sligo-docks/Hail_Finisklin_Road_Application.glb",
+   "stand": [
+    1522.1,
+    3.3,
+    -2479.7
+   ],
+   "notes": "Model, not student work. Planning application by OBFA Architects (job 2205, drawings received by Sligo County Council 11 May 2026): restoration of the protected end-of-terrace house (RPS 46 SE) on Finisklin Road with a rendered two-storey wing and mews, and a new two- and three-storey extension in buffed red brick beside the Lidl access road, 12 units. Built from the plans and elevations: eaves and ridge levels as drawn (front house 13.27 / 16.07, wing 9.99 / 12.41, mews 8.96, two-storey brick 9.50 / 11.78, three-storey brick 13.07 / 16.10, m OD). Placed with the site location map's red line, whose frame is the drawing's PRIME2 clip extent. Windows, PV panels and the brick gable panel are indicative."
   }
  ]
 }
