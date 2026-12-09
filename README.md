@@ -75,6 +75,12 @@ organised into catalogues. Static site — no backend required.
 - "Start Wall Projectors (Windows).bat" / "(Mac).command" open both projector windows full
   screen. Edit the settings at the top: room code, WIDE or SAME, and each projector's position
   and resolution on the desktop.
+- Presenting from one laptop: join as host, then press "Present on this screen". The laptop
+  goes full screen with the same picture as the wall (title caption, live headset count, a
+  coloured tag and view cone for each headset) and a toolbar that hides after 3 seconds.
+  Keys: O overview, P plan view from above, 1–9 look through that headset, arrows turn the
+  model, + / − scale it, F full screen, Esc back to the controls. Drag to look around, scroll
+  to zoom. The host's view choice also goes to any wall projectors.
 
 ## Proposals (beta)
 - proposals/index.html: a site scan with students' proposals switched in and out (Existing /
