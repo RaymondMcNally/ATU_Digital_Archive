@@ -48,6 +48,9 @@
   overview of the model with a block for each headset, or through one headset's eyes (the host
   chooses which). &split=left / &split=right spreads one wide picture across two projectors.
   The "Start Wall Projectors" files in the site folder open both projector windows.
+  Presenting from one laptop: as host, press "Present on this screen" for the same picture full
+  screen, with a toolbar (O overview, P plan, 1–9 a headset's eyes, arrows/+/− move the model,
+  F full screen, Esc to leave). The host's choice of view also goes to the wall projectors.
 
   Engine: PlayCanvas 2.24.1 (the same version as the bundled SuperSplat viewer).
 -->
@@ -72,14 +75,69 @@
   #guestNote { display: none; margin-top: 10px; font-size: 13px; color: #bbb; }
   details { margin-top: 14px; font-size: 13px; color: #bbb; } summary { cursor: pointer; color: #ddd; }
   details p { margin: 8px 0 0; }
-  body.wall #panel { display: none; }
-  #wallCap { display: none; position: fixed; left: 4vw; bottom: 5vh; right: 4vw; pointer-events: none; text-shadow: 0 2px 12px #000; }
-  body.wall #wallCap { display: block; }
-  body.wall.split-right #wallCap { display: none; }
-  #wallCap .t { font-size: clamp(22px, 3.4vw, 64px); font-weight: 600; line-height: 1.1; color: #fff; }
-  #wallCap .a { font-size: clamp(14px, 1.6vw, 30px); color: #cfd3d1; margin-top: .3em; }
-  #wallCap .s { font-size: clamp(12px, 1.1vw, 20px); color: #8fb5af; margin-top: .6em; white-space: pre-line; }
+  #present { background: #1f8f84; border-color: #1f8f84; }
+
+  /* ---- showcase: the wall projectors and the presenter's laptop ("Present on this screen") ---- */
+  :root { --accent: #46c2b3; --ink: #f4f6f5; --mute: #a9b4b2; --glass: rgba(14, 19, 21, .62); --line: rgba(255,255,255,.09); }
+  body.wall, body.present { background: radial-gradient(130% 95% at 50% 38%, #1b2427 0%, #0e1315 55%, #06080a 100%); cursor: default; }
+  body.wall #panel, body.present #panel { display: none; }
+  body.present.idle, body.present.idle * { cursor: none !important; }
+  #hud { display: none; position: fixed; inset: 0; pointer-events: none; color: var(--ink);
+         font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif; letter-spacing: .005em; }
+  body.wall #hud, body.present #hud { display: block; }
+  .glass { background: var(--glass); border: 1px solid var(--line); border-radius: 14px;
+           backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+  #brand { position: absolute; left: 3.2vw; top: 3.6vh; display: flex; align-items: center; gap: .8em; font-size: clamp(12px, 1vw, 19px); }
+  #brand .mark { width: 2.4em; height: 2.4em; border-radius: .6em; display: grid; place-items: center; font-weight: 800; font-size: .95em;
+                 background: linear-gradient(140deg, #5fd6c6, #1f8f84); color: #06201d; letter-spacing: -.02em; }
+  #brand .n { font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: .82em; }
+  #brand .s { color: var(--mute); font-size: .82em; margin-top: .15em; }
+  #live { position: absolute; right: 3.2vw; top: 3.6vh; display: flex; flex-direction: column; align-items: flex-end; gap: .7em; font-size: clamp(11px, .9vw, 17px); }
+  #live .pill { display: flex; align-items: center; gap: .6em; padding: .55em 1em; border-radius: 999px; font-weight: 600; }
+  #live .dot { width: .6em; height: .6em; border-radius: 50%; background: #ff4d4d; box-shadow: 0 0 0 0 rgba(255,77,77,.7); animation: beat 2s infinite; }
+  #live .dot.off { background: #8a8f8e; animation: none; }
+  #live .room { color: var(--mute); font-weight: 500; }
+  @keyframes beat { 0% { box-shadow: 0 0 0 0 rgba(255,77,77,.6); } 70% { box-shadow: 0 0 0 .7em rgba(255,77,77,0); } 100% { box-shadow: 0 0 0 0 rgba(255,77,77,0); } }
+  #legend { display: flex; flex-direction: column; gap: .4em; align-items: flex-end; }
+  .chip { display: flex; align-items: center; gap: .55em; padding: .38em .8em; border-radius: 999px; font-size: .92em; font-weight: 500; transition: opacity .4s, transform .4s; }
+  .chip i { width: .75em; height: .75em; border-radius: 50%; display: inline-block; box-shadow: 0 0 10px currentColor; }
+  .chip.on { outline: 2px solid var(--accent); }
+  #viewPill { position: absolute; left: 50%; top: 3.6vh; transform: translateX(-50%); padding: .5em 1.1em; border-radius: 999px;
+              font-size: clamp(11px, .9vw, 17px); font-weight: 600; display: flex; align-items: center; gap: .55em; transition: opacity .5s; }
+  #viewPill i { width: .7em; height: .7em; border-radius: 50%; display: none; }
+  #caption { position: absolute; left: 3.2vw; bottom: 5vh; max-width: min(60vw, 1100px); padding: 1.3em 1.7em 1.35em; border-left: 3px solid var(--accent);
+             border-radius: 4px 14px 14px 4px; font-size: clamp(12px, 1vw, 20px); transition: opacity .6s, transform .6s; }
+  #caption.swap { opacity: 0; transform: translateY(12px); }
+  #caption .o { color: var(--accent); font-weight: 700; letter-spacing: .18em; text-transform: uppercase; font-size: .78em; }
+  #caption .t { font-size: 2.6em; font-weight: 700; line-height: 1.08; margin-top: .25em; letter-spacing: -.015em; }
+  #caption .a { color: #d6dcda; font-size: 1.15em; margin-top: .45em; }
+  #caption .s { color: var(--mute); font-size: .9em; margin-top: .8em; white-space: pre-line; }
+  #caption .s:empty { display: none; }
+  #joinHint { position: absolute; right: 3.2vw; bottom: 5vh; font-size: clamp(10px, .8vw, 15px); color: var(--mute); text-align: right; line-height: 1.5; }
+  #joinHint b { color: var(--ink); font-weight: 600; }
+  body.present #joinHint { bottom: calc(5vh + 74px); }
+  body.wall.split-left #live, body.wall.split-left #joinHint { display: none; }
+  body.wall.split-right #brand, body.wall.split-right #caption, body.wall.split-right #viewPill { display: none; }
+  .tag { position: absolute; transform: translate(-50%, -100%); padding: .28em .7em; border-radius: 999px; font-size: clamp(10px, .82vw, 16px); font-weight: 600;
+         white-space: nowrap; background: rgba(10,14,16,.72); border: 1px solid var(--line); display: flex; align-items: center; gap: .45em; transition: opacity .3s; }
+  .tag i { width: .6em; height: .6em; border-radius: 50%; }
+  #fade { position: fixed; inset: 0; background: #06080a; opacity: 0; pointer-events: none; transition: opacity .7s ease; }
+  #fade.now { opacity: 1; transition: none; }
+  /* presenter toolbar (laptop only) */
+  #toolbar { display: none; position: fixed; left: 50%; bottom: 2.4vh; transform: translateX(-50%); padding: 7px; gap: 4px; align-items: center;
+             font-family: Inter, "Segoe UI", system-ui, sans-serif; transition: opacity .5s, transform .5s; z-index: 5; }
+  body.present #toolbar { display: flex; }
+  body.present.idle #toolbar { opacity: 0; transform: translate(-50%, 16px); }
+  #toolbar button { width: auto; margin: 0; padding: 9px 13px; border-radius: 9px; border: 0; background: transparent; color: #dfe5e3; font-weight: 500; font-size: 14px;
+                    display: flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap; }
+  #toolbar button:hover { background: rgba(255,255,255,.08); }
+  #toolbar button.on { background: rgba(70,194,179,.18); color: #fff; box-shadow: inset 0 0 0 1px rgba(70,194,179,.55); }
+  #toolbar button i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  #toolbar .sep { width: 1px; align-self: stretch; margin: 6px 5px; background: var(--line); }
+  #toolbar kbd { font: 11px/1 ui-monospace, monospace; color: var(--mute); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -125,6 +183,7 @@
     <div><button id="enterAR" disabled>Enter shared AR</button></div>
     <div><button id="enterVR" disabled>Enter VR</button></div>
   </div>
+  <button id="present" disabled title="Full-screen presentation of the room for a projector or TV">Present on this screen</button>
   <div id="status">Enter a room code and press Join.</div>
 
   <details>
@@ -136,7 +195,16 @@
   </details>
 </div>
 
-<div id="wallCap"><div class="t" id="wcTitle">ATU Digital Archive</div><div class="a" id="wcBy">Shared room</div><div class="s" id="wcStatus">Connecting …</div></div>
+<div id="hud">
+  <div id="brand"><div class="mark">ATU</div><div><div class="n">Digital Archive</div><div class="s">Shared room</div></div></div>
+  <div id="viewPill" class="glass"><i></i><span id="viewName">Overview</span></div>
+  <div id="live"><div class="pill glass"><span class="dot off" id="liveDot"></span><span id="liveText">Connecting</span><span class="room" id="liveRoom"></span></div><div id="legend"></div></div>
+  <div id="caption" class="glass"><div class="o" id="wcOver">Now showing</div><div class="t" id="wcTitle">ATU Digital Archive</div><div class="a" id="wcBy">Shared room</div><div class="s" id="wcStatus">Connecting …</div></div>
+  <div id="joinHint"></div>
+  <div id="tags"></div>
+</div>
+<div id="fade"></div>
+<div id="toolbar" class="glass"></div>
 
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script type="importmap">{ "imports": { "playcanvas": "https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs" } }</script>
@@ -157,6 +225,8 @@ const fitSize = Number(params.get('size')) || 0.6;
 const HOME = [0, 0.8, 0];                             // where the model stands in the room frame (80 cm above mark A / the origin)
 const WALL = params.get('view') === 'wall';            // projector page: watches the room, never hosts
 const SPLIT = WALL ? params.get('split') : null;      // 'left' | 'right': one wide picture across two projectors
+let presenting = false;                               // the laptop's "Present on this screen" mode
+let viewState = { mode: 'overview', follow: null };   // what this screen shows (on the host it mirrors wallState)
 const HEAD_INTERVAL = 200, MODEL_INTERVAL = 66;       // ms: heads 5×/s, a moving model ~15×/s
 
 if (params.get('room')) $('room').value = params.get('room');
@@ -248,13 +318,12 @@ function markerFor(id) {
   const mat = solidMaterial(MARKER_COLOURS[colourIndex(id)]);   // the same colour on every device and the wall
   const e = new pc.Entity('peer-' + id);
   e.addComponent('render', { type: 'box', material: mat });
-  e.setLocalScale(...(WALL ? [0.22, 0.12, 0.16] : [0.16, 0.08, 0.1]));   // roughly headset-sized block
+  e.setLocalScale(0.16, 0.08, 0.1);                  // roughly headset-sized block
   room.addChild(e);
-  if (WALL) {                                         // on the wall, a thin post down to the floor reads as a person
-    e.body = new pc.Entity('body-' + id);
-    e.body.addComponent('render', { type: 'cylinder', material: mat });
-    room.addChild(e.body);
-  }
+  e.body = new pc.Entity('body-' + id);               // on a projector, a thin post down to the floor reads as a person
+  e.body.addComponent('render', { type: 'cylinder', material: mat });
+  e.body.enabled = showcase();
+  room.addChild(e.body);
   e.target = null; e.mat = mat;
   peerMarkers[id] = e;
   return e;
@@ -270,7 +339,11 @@ function smoothMarkers(dt) {
       m.setLocalPosition(new pc.Vec3().lerp(m.getLocalPosition(), m.target.p, k));
       m.setLocalRotation(new pc.Quat().slerp(m.getLocalRotation(), m.target.r, k));
     }
-    if (m.body) { const p = m.getLocalPosition(), h = Math.max(p.y - 0.12, 0.05); m.body.setLocalPosition(p.x, h / 2, p.z); m.body.setLocalScale(0.05, h, 0.05); }
+    const big = showcase();
+    if (!big) m.enabled = true;
+    if (m.body) m.body.enabled = big && m.enabled;
+    m.setLocalScale(...(big ? [0.2, 0.11, 0.14] : [0.16, 0.08, 0.1]));
+    if (m.body) { const p = m.getLocalPosition(), h = Math.max(p.y - 0.12, 0.05); m.body.setLocalPosition(p.x, h / 2, p.z); m.body.setLocalScale(0.035, h, 0.035); }
   }
 }
 function clearMarkers() { for (const id of Object.keys(peerMarkers)) removeMarker(id); }
@@ -355,7 +428,8 @@ function handleMessage(fromId, msg) {
   } else if (msg.t === 'slots' && !isHost) {
     slots = msg.slots || {}; recolourMarkers(); status(statusLine());
   } else if (msg.t === 'wall' && !isHost) {
-    wallState = { mode: msg.mode === 'follow' ? 'follow' : 'overview', follow: msg.follow || null };
+    wallState = { mode: ['follow', 'plan'].includes(msg.mode) ? msg.mode : 'overview', follow: msg.follow || null };
+    if (!presenting || WALL) viewState = { ...wallState };
     updateCaption();
   }
 }
@@ -425,7 +499,7 @@ function scheduleRejoin(extra = 0) {
 
 function becameHost() {
   $('hostBox').style.display = 'block'; $('guestNote').style.display = 'none';
-  $('enterAR').disabled = false; $('enterVR').disabled = false;
+  $('enterAR').disabled = false; $('enterVR').disabled = false; $('present').disabled = false;
   $('align').value = alignMode;
   wallState = { mode: 'overview', follow: null }; slots = {}; refreshWallSelect();
   status(statusLine());
@@ -447,7 +521,7 @@ function becomeGuest(hostId) {
   const conn = peer.connect(hostId, { reliable: true });
   hostConn = conn;
   setTimeout(() => { if (hostConn === conn && !conn.open) { status('Could not reach the host. Trying again …', true); scheduleRejoin(); } }, 8000);
-  conn.on('open', () => { lastFromHost = performance.now(); send(conn, { t: 'hello', role: WALL ? 'wall' : 'headset' }); $('enterAR').disabled = false; $('enterVR').disabled = false; status(statusLine()); });
+  conn.on('open', () => { lastFromHost = performance.now(); send(conn, { t: 'hello', role: WALL ? 'wall' : 'headset' }); $('enterAR').disabled = false; $('enterVR').disabled = false; $('present').disabled = false; status(statusLine()); });
   conn.on('data', (msg) => handleMessage(hostId, msg));
   conn.on('close', () => { if (hostConn !== conn) return; status('The host left. Finding a new host …', true); scheduleRejoin(); });
 }
@@ -519,8 +593,10 @@ function setAlign(mode) {
 $('align').addEventListener('change', () => { setAlign($('align').value); broadcastModel(); if (!currentModel && isHost) toAllGuests({ t: 'model', align: alignMode, p: HOME, r: [0, 0, 0, 1], s: modelRoot.getLocalScale().x }); });
 
 // presenter buttons (host): turn, scale, raise, reset
-document.querySelectorAll('.tools button').forEach((b) => b.addEventListener('click', () => {
-  const act = b.dataset.act, p = modelRoot.getLocalPosition().clone(), s = modelRoot.getLocalScale().x;
+document.querySelectorAll('.tools button').forEach((b) => b.addEventListener('click', () => modelAct(b.dataset.act)));
+function modelAct(act) {
+  if (!currentModel) return;
+  const p = modelRoot.getLocalPosition().clone(), s = modelRoot.getLocalScale().x;
   if (act === 'left' || act === 'right') {
     const q = new pc.Quat().setFromEulerAngles(0, act === 'left' ? 15 : -15, 0);
     modelRoot.setLocalRotation(q.mul(modelRoot.getLocalRotation().clone()));
@@ -533,22 +609,26 @@ document.querySelectorAll('.tools button').forEach((b) => b.addEventListener('cl
   }
   hasPlacedOnce = true;
   broadcastModel();
-}));
+}
 
 // ---------------------------------------------------------------- wall projectors
 function refreshWallSelect() {
   const sel = $('wallMode'); if (!sel) return;
   const ids = Object.keys(roles).filter((id) => roles[id] === 'headset' && guests[id]);
-  const want = wallState.mode === 'follow' ? wallState.follow : 'overview';
-  sel.innerHTML = '<option value="overview">Overview of the room</option>' +
+  const want = wallState.mode === 'follow' ? wallState.follow : wallState.mode;
+  sel.innerHTML = '<option value="overview">Overview of the room</option><option value="plan">Plan view (from above)</option>' +
     (peer?.id ? `<option value="${peer.id}">Through the host headset's eyes (white)</option>` : '') +
     ids.sort((a, b) => (slots[a] || 99) - (slots[b] || 99)).map((id) => `<option value="${id}">Through the eyes of ${headsetName(id)}</option>`).join('');
   sel.value = [...sel.options].some((o) => o.value === want) ? want : 'overview';
   if (sel.value === 'overview' && wallState.mode === 'follow') setWall('overview');
+  buildToolbar();
 }
 function setWall(v) {
-  wallState = v === 'overview' ? { mode: 'overview', follow: null } : { mode: 'follow', follow: v };
+  wallState = (v === 'overview' || v === 'plan') ? { mode: v, follow: null } : { mode: 'follow', follow: v };
+  viewState = { ...wallState };
+  if ($('wallMode').value !== v) $('wallMode').value = v;
   toAllGuests({ t: 'wall', ...wallState });
+  buildToolbar(); updateCaption();
 }
 $('wallMode').addEventListener('change', () => setWall($('wallMode').value));
 
@@ -559,45 +639,224 @@ async function loadWorkInfo() {
       for (const p of await (await fetch(`../${cat}/projects.json`, { cache: 'no-cache' })).json()) {
         const v = (p.viewer || '').trim();
         const path = /\.sog$/i.test(v) ? `${cat}/${v.split('/').pop()}` : /lod-meta\.json$/i.test(v) ? `${cat}/${v.split('/').slice(-2).join('/')}` : '';
-        if (path) workInfo[path] = { title: p.title, by: [maskName(p.author, p.consent), p.studio, p.year].filter(Boolean).join(' · ') };
+        if (path) workInfo[path] = { title: p.title, cat: cat.replace('-', ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()), by: [maskName(p.author, p.consent), p.studio, p.year].filter(Boolean).join(' · ') };
       }
     } catch { }
   }
   updateCaption();
 }
 function updateCaption() {
-  if (!WALL) return;
+  if (!showcase()) return;
   const w = currentModel && workInfo[currentModel];
-  $('wcTitle').textContent = w ? w.title : (currentModel ? niceName(currentModel) : 'ATU Digital Archive');
-  $('wcBy').textContent = w ? w.by : 'Shared room';
+  const title = w ? w.title : (currentModel ? niceName(currentModel) : 'ATU Digital Archive');
+  if ($('wcTitle').textContent !== title) {           // a new work: slide the caption out and back in
+    const cap = $('caption'); cap.classList.add('swap');
+    setTimeout(() => { $('wcTitle').textContent = title; cap.classList.remove('swap'); }, 450);
+  }
+  $('wcOver').textContent = w?.cat ? `Now showing · ${w.cat}` : 'Now showing';
+  $('wcBy').textContent = w ? w.by : (currentModel ? '' : 'Shared room');
+  const connected = isHost || hostConn?.open;
+  $('wcStatus').textContent = connected ? (currentModel ? '' : (isHost ? 'Choose a model to begin.' : 'Waiting for the host to choose a model.')) : $('status').textContent;
+
   const heads = Object.keys(peerMarkers).length;
-  const following = wallState.mode === 'follow' && peerMarkers[wallState.follow] ? `Through the eyes of ${headsetName(wallState.follow)}` : '';
-  $('wcStatus').textContent = hostConn?.open
-    ? [following, heads ? `${heads} headset${heads === 1 ? '' : 's'} in the room` : 'Waiting for headsets'].filter(Boolean).join(' · ')
-    : $('status').textContent;
+  $('liveDot').className = 'dot' + (connected ? '' : ' off');
+  $('liveText').textContent = connected ? (heads ? `Live · ${heads} headset${heads === 1 ? '' : 's'}` : 'Live · waiting for headsets') : 'Connecting';
+  $('liveRoom').textContent = roomCode ? `Room ${roomCode}` : '';
+  $('joinHint').innerHTML = roomCode ? `Join from a headset<br><b>${location.host}${location.pathname.replace(/[^/]*$/, '')}shared.html</b> · room <b>${roomCode}</b>` : '';
+
+  const v = viewState;
+  const fm = v.mode === 'follow' && peerMarkers[v.follow];
+  $('viewName').textContent = v.mode === 'plan' ? 'Plan view' : fm ? `Through the eyes of ${shortName(v.follow)}` : 'Overview';
+  const vi = $('viewPill').querySelector('i');
+  vi.style.display = fm ? 'inline-block' : 'none'; if (fm) vi.style.background = cssColour(v.follow);
+
+  const ids = orderedHeadsets();
+  $('legend').innerHTML = ids.map((id) => `<div class="chip glass${fm && v.follow === id ? ' on' : ''}"><i style="background:${cssColour(id)};color:${cssColour(id)}"></i>${shortName(id)}</div>`).join('');
 }
 
-let wallFollowSmooth = null;
-function wallCamera(dt) {
-  const target = wallState.mode === 'follow' ? peerMarkers[wallState.follow] : null;
-  for (const [id, m] of Object.entries(peerMarkers)) { const hide = m === target; m.enabled = !hide; if (m.body) m.body.enabled = !hide; }
-  if (target && target.placed) {                      // look through that headset (its block glides already)
+// ---------------------------------------------------------------- showcase: wall projectors and "Present on this screen"
+function showcase() { return WALL || presenting; }
+const cssColour = (id) => { const c = MARKER_COLOURS[colourIndex(id)]; return `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`; };
+const shortName = (id) => id === PEER_PREFIX + roomCode ? 'Host headset' : (slots[id] ? `Headset ${slots[id]}` : `${colourName(id)[0].toUpperCase()}${colourName(id).slice(1)} headset`);
+function orderedHeadsets() { return Object.keys(peerMarkers).sort((a, b) => (a === PEER_PREFIX + roomCode ? 0 : slots[a] || 99) - (b === PEER_PREFIX + roomCode ? 0 : slots[b] || 99)); }
+
+// the stage: a dark floor disc with a fine grid and metre rings, built once as an opaque line mesh so the
+// scan always draws over it
+const stage = new pc.Entity('stage');
+room.addChild(stage);
+(function buildStage() {
+  const disc = new pc.Entity('floor');
+  const fm = new pc.StandardMaterial(); fm.diffuse = new pc.Color(0, 0, 0); fm.emissive = new pc.Color(0.075, 0.095, 0.1); fm.useLighting = false; fm.update();
+  disc.addComponent('render', { type: 'cylinder', material: fm });
+  disc.setLocalScale(14, 0.004, 14); disc.setLocalPosition(0, -0.004, 0);
+  stage.addChild(disc);
+  const pos = [], col = [], R = 7;
+  const shade = (d, base) => { const f = Math.max(0, 1 - d / R) ** 1.4; return [base[0] * f + 0.075 * (1 - f), base[1] * f + 0.095 * (1 - f), base[2] * f + 0.1 * (1 - f), 1]; };
+  const seg = (ax, az, bx, bz, base) => { pos.push(ax, 0.001, az, bx, 0.001, bz); col.push(...shade(Math.hypot(ax, az), base), ...shade(Math.hypot(bx, bz), base)); };
+  for (let x = -R; x <= R + 1e-6; x += 0.5) {         // fine grid, 50 cm, clipped to the disc and split so it fades outwards
+    const h = Math.sqrt(Math.max(R * R - x * x, 0)), base = Math.abs(x % 1) < 1e-6 ? [0.17, 0.21, 0.22] : [0.12, 0.15, 0.155];
+    for (let z = -h; z < h; z += 0.5) { const z2 = Math.min(z + 0.5, h); seg(x, z, x, z2, base); seg(z, x, z2, x, base); }
+  }
+  for (let r = 1; r <= 6; r++) for (let i = 0; i < 128; i++) {   // metre rings
+    const a = i / 128 * Math.PI * 2, b = (i + 1) / 128 * Math.PI * 2;
+    seg(Math.cos(a) * r, Math.sin(a) * r, Math.cos(b) * r, Math.sin(b) * r, [0.17, 0.32, 0.3]);
+  }
+  const mesh = new pc.Mesh(app.graphicsDevice);
+  mesh.setPositions(pos); mesh.setColors(col); mesh.update(pc.PRIMITIVE_LINES);
+  const lm = new pc.StandardMaterial(); lm.diffuse = new pc.Color(0, 0, 0); lm.emissive = new pc.Color(1, 1, 1); lm.emissiveVertexColor = true; lm.useLighting = false; lm.update();
+  const grid = new pc.Entity('grid');
+  grid.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, lm)] });
+  stage.addChild(grid);
+})();
+stage.enabled = false;
+
+// lines drawn each frame: the plinth under the model and a view cone in front of each headset
+const lp = [], lc = [];
+function line(a, b, c) { lp.push(a.x, a.y, a.z, b.x, b.y, b.z); lc.push(...c, ...c); }
+function drawShowcaseLines() {
+  lp.length = 0; lc.length = 0;
+  if (modelInner) {                                   // plinth: a ring on the floor, a ring under the scan and four legs
+    const s = modelRoot.getLocalScale().x, base = modelRoot.getPosition();
+    const r = Math.max(modelLongest * s * 0.42, 0.12), c = [0.36, 0.78, 0.72, 0.9], c2 = [0.36, 0.78, 0.72, 0.35];
+    for (let i = 0; i < 64; i++) {
+      const a = i / 64 * Math.PI * 2, b = (i + 1) / 64 * Math.PI * 2;
+      line(new pc.Vec3(base.x + Math.cos(a) * r, base.y, base.z + Math.sin(a) * r), new pc.Vec3(base.x + Math.cos(b) * r, base.y, base.z + Math.sin(b) * r), c);
+      line(new pc.Vec3(base.x + Math.cos(a) * r, 0.002, base.z + Math.sin(a) * r), new pc.Vec3(base.x + Math.cos(b) * r, 0.002, base.z + Math.sin(b) * r), c2);
+    }
+    for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; const x = base.x + Math.cos(a) * r, z = base.z + Math.sin(a) * r; line(new pc.Vec3(x, 0.002, z), new pc.Vec3(x, base.y, z), c2); }
+  }
+  const hidden = viewState.mode === 'follow' ? viewState.follow : null;
+  for (const [id, m] of Object.entries(peerMarkers)) {   // what each person is looking at
+    if (!m.placed || id === hidden) continue;
+    const col = [...MARKER_COLOURS[colourIndex(id)], 0.75];
+    const p = m.getPosition(), f = m.forward, u = m.up, rt = m.right, d = 0.55, w = d * 0.55, h = d * 0.42;
+    const tip = p.clone().add(f.clone().mulScalar(d));
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => tip.clone().add(rt.clone().mulScalar(sx * w)).add(u.clone().mulScalar(sy * h)));
+    for (let i = 0; i < 4; i++) { line(p, corners[i], col); line(corners[i], corners[(i + 1) % 4], col); }
+  }
+  if (lp.length) app.drawLineArrays(lp, lc);
+}
+
+// name tags above each headset
+const tagEls = {};
+const scr = new pc.Vec3();
+let headsetKey = '';
+function updateTags() {
+  const key = orderedHeadsets().join();
+  if (key !== headsetKey) { headsetKey = key; buildToolbar(); updateCaption(); }   // someone joined or left
+  const hidden = viewState.mode === 'follow' ? viewState.follow : null;
+  for (const id of Object.keys(tagEls)) if (!peerMarkers[id]) { tagEls[id].remove(); delete tagEls[id]; }
+  for (const [id, m] of Object.entries(peerMarkers)) {
+    let el = tagEls[id];
+    if (!el) { el = tagEls[id] = document.createElement('div'); el.className = 'tag'; $('tags').appendChild(el); }
+    const label = `<i style="background:${cssColour(id)}"></i>${shortName(id)}`;
+    if (el.dataset.l !== label) { el.innerHTML = label; el.dataset.l = label; }
+    const p = m.getPosition().clone(); p.y += 0.16;
+    camera.camera.worldToScreen(p, scr);
+    const off = !m.placed || id === hidden || scr.z < 0 || (SPLIT && (scr.x < 0 || scr.x > window.innerWidth));
+    el.style.opacity = off ? 0 : 1;
+    el.style.left = scr.x + 'px'; el.style.top = scr.y + 'px';
+  }
+}
+
+// camera: overview circles the model; plan looks straight down; follow looks through one headset
+const orbit = { auto: 0, yaw: 0, pitch: 0.5, zoom: 1, touched: -1e9 };
+let lastViewKey = '';
+function showcaseCamera(dt) {
+  const v = viewState, key = v.mode + (v.follow || '');
+  if (key !== lastViewKey) {                          // a cut between views: dip to dark and fade back in
+    if (lastViewKey) { const f = $('fade'); f.classList.add('now'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('now'))); }
+    lastViewKey = key; updateCaption();
+  }
+  const target = v.mode === 'follow' ? peerMarkers[v.follow] : null;
+  for (const m of Object.values(peerMarkers)) { const hide = m === target; m.enabled = !hide; if (m.body) m.body.enabled = !hide; }
+  if (target && target.placed) {
     camera.camera.fov = 70;
     camera.setPosition(target.getPosition()); camera.setRotation(target.getRotation());
     return;
   }
-  // overview: circle the model slowly, far enough out to see the people around it.
-  // The angle comes from the clock so two projector windows stay in step.
-  camera.camera.fov = 42;
   const size = Math.max(modelLongest * modelRoot.getLocalScale().x, 0.3);
   const c = modelRoot.getPosition().clone(); c.y += size * 0.35;
   let spread = 0;
   for (const m of Object.values(peerMarkers)) { const p = m.getPosition(); spread = Math.max(spread, Math.hypot(p.x - c.x, p.z - c.z)); }
-  const r = Math.max(size * 2.2, spread * 1.35 + 0.6, 1.4);
-  const a = Date.now() / 1000 * 0.06;
-  camera.setPosition(c.x + Math.sin(a) * r, c.y + r * 0.45, c.z + Math.cos(a) * r);
+  const r = Math.max(size * 2.4, spread * 2 + 1, 1.6) * orbit.zoom;
+  for (const m of Object.values(peerMarkers)) if (m.body && v.mode === 'plan') m.body.enabled = false;   // posts read badly from above
+  if (v.mode === 'plan') {                            // from straight above, the top of the page facing the room's -z
+    camera.camera.fov = 34;
+    const hgt = r * 1.9;
+    camera.setPosition(c.x, c.y + hgt * 0.8, c.z + 0.0001);
+    camera.lookAt(c.x, c.y, c.z, 0, 0, -1);
+    return;
+  }
+  camera.camera.fov = 42;
+  let a;
+  if (WALL) a = Date.now() / 1000 * 0.06;             // the clock keeps two projector windows in step
+  else { if (performance.now() - orbit.touched > 8000) orbit.auto += dt * 0.06; a = orbit.auto + orbit.yaw; }
+  const el = WALL ? 0.5 : orbit.pitch;
+  camera.setPosition(c.x + Math.sin(a) * r, c.y + r * el, c.z + Math.cos(a) * r);
   camera.lookAt(c);
 }
+
+// presenter mode on the laptop: full screen, the same picture as the wall, with a toolbar that hides itself
+function setPresenting(on) {
+  if (on === presenting || WALL) return;
+  presenting = on;
+  document.body.classList.toggle('present', on);
+  stage.enabled = on;
+  viewState = isHost ? { ...wallState } : viewState;
+  if (on) { loadWorkInfo(); try { document.documentElement.requestFullscreen?.(); } catch {} poke(); }
+  else { if (document.fullscreenElement) document.exitFullscreen?.(); $('tags').innerHTML = ''; for (const k of Object.keys(tagEls)) delete tagEls[k]; }
+  lastViewKey = ''; buildToolbar(); updateCaption(); status(statusLine());
+}
+function chooseView(v) {
+  if (isHost) setWall(v);                             // the host's choice goes to every wall projector too
+  else { viewState = (v === 'overview' || v === 'plan') ? { mode: v, follow: null } : { mode: 'follow', follow: v }; buildToolbar(); updateCaption(); }
+}
+function buildToolbar() {
+  const tb = $('toolbar'); if (!tb || !presenting) return;
+  const v = viewState, ids = orderedHeadsets();
+  const b = (act, html, on, title) => `<button data-v="${act}" class="${on ? 'on' : ''}" title="${title || ''}">${html}</button>`;
+  tb.innerHTML =
+    b('overview', 'Overview <kbd>O</kbd>', v.mode === 'overview', 'Circle the model') +
+    b('plan', 'Plan <kbd>P</kbd>', v.mode === 'plan', 'Look down from above') +
+    ids.map((id, i) => b(id, `<i style="background:${cssColour(id)}"></i>${shortName(id)}${i < 9 ? ` <kbd>${i + 1}</kbd>` : ''}`, v.mode === 'follow' && v.follow === id, 'Look through this headset')).join('') +
+    (isHost && currentModel ? '<span class="sep"></span>' + b('#left', '⟲', false, 'Turn left') + b('#right', '⟳', false, 'Turn right') + b('#smaller', '−', false, 'Smaller') + b('#bigger', '+', false, 'Bigger') : '') +
+    '<span class="sep"></span>' + b('#full', '⛶', false, 'Full screen (F)') + b('#exit', 'Exit <kbd>Esc</kbd>', false, 'Back to the controls');
+}
+$('toolbar').addEventListener('click', (e) => {
+  const v = e.target.closest('button')?.dataset.v; if (!v) return;
+  if (v === '#exit') setPresenting(false);
+  else if (v === '#full') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+  else if (v.startsWith('#')) modelAct(v.slice(1));
+  else chooseView(v);
+});
+$('present').addEventListener('click', () => setPresenting(true));
+addEventListener('keydown', (e) => {
+  if (!presenting || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'escape' && !document.fullscreenElement) setPresenting(false);
+  else if (k === 'o') chooseView('overview');
+  else if (k === 'p') chooseView('plan');
+  else if (k === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+  else if (/^[1-9]$/.test(k)) { const id = orderedHeadsets()[Number(k) - 1]; if (id) chooseView(id); }
+  else if (isHost && (k === 'arrowleft' || k === 'arrowright')) modelAct(k === 'arrowleft' ? 'left' : 'right');
+  else if (isHost && (k === '+' || k === '=' || k === '-')) modelAct(k === '-' ? 'smaller' : 'bigger');
+  poke();
+});
+// the toolbar and cursor hide after a few seconds without the mouse
+let idleTimer = null;
+function poke() { document.body.classList.remove('idle'); clearTimeout(idleTimer); idleTimer = setTimeout(() => presenting && document.body.classList.add('idle'), 3000); }
+addEventListener('mousemove', () => presenting && poke());
+// drag to look around the model, scroll to zoom (overview and plan); it drifts on again after 8 s
+let drag = null;
+canvas.addEventListener('pointerdown', (e) => { if (!presenting) return; drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  orbit.yaw -= (e.clientX - drag.x) * 0.006; orbit.pitch = Math.min(Math.max(orbit.pitch + (e.clientY - drag.y) * 0.004, 0.08), 1.6);
+  drag = { x: e.clientX, y: e.clientY }; orbit.touched = performance.now();
+});
+canvas.addEventListener('pointerup', () => { drag = null; });
+canvas.addEventListener('wheel', (e) => { if (!presenting) return; e.preventDefault(); orbit.zoom = Math.min(Math.max(orbit.zoom * Math.exp(e.deltaY * 0.0012), 0.35), 3); orbit.touched = performance.now(); }, { passive: false });
 
 if (WALL) {
   document.body.classList.add('wall');
@@ -610,15 +869,12 @@ if (WALL) {
       mat.setFrustum(SPLIT === 'left' ? -w : 0, SPLIT === 'left' ? 0 : w, -top, top, n, cam.farClip);
     };
   }
-  camera.camera.clearColor = new pc.Color(0.055, 0.067, 0.07, 1);
-  const floor = new pc.Entity('floor');              // a dark disc for the floor of the room
-  const fm = new pc.StandardMaterial(); fm.diffuse = new pc.Color(0.12, 0.14, 0.145); fm.emissive = new pc.Color(0.07, 0.085, 0.09); fm.update();
-  floor.addComponent('render', { type: 'cylinder', material: fm });
-  floor.setLocalScale(8, 0.005, 8); room.addChild(floor);
+  stage.enabled = true;
   loadWorkInfo();
   setInterval(updateCaption, 1000);
   setTimeout(join, 300);                              // walls join by themselves (room from ?room=, default studio)
 }
+setInterval(() => { if (presenting) updateCaption(); }, 1000);
 
 // ---------------------------------------------------------------- lining up with tape marks
 const calib = { step: 0, a: null };
@@ -667,6 +923,7 @@ $('enterAR').addEventListener('click', () => startXR(pc.XRTYPE_AR));
 $('enterVR').addEventListener('click', () => startXR(pc.XRTYPE_VR));
 
 app.xr.on('start', () => {
+  setPresenting(false);
   $('panel').style.display = 'none';
   if (app.xr.type === pc.XRTYPE_AR && alignMode === 'marks') startCalibration();
   if (app.xr.type === pc.XRTYPE_VR && alignMode === 'marks') { room.setPosition(0, 0, 0); room.setEulerAngles(0, 0, 0); calib.step = 0; }
@@ -735,7 +992,7 @@ let lastHeadSent = 0, lastModelSent = 0, previewAngle = 0;
 const bWasDown = new Map();
 app.on('update', (dt) => {
   smoothMarkers(dt);
-  if (WALL) { wallCamera(dt); return; }
+  if (showcase()) { showcaseCamera(dt); drawShowcaseLines(); updateTags(); return; }
   if (!app.xr.active) {                               // laptop / browser preview: slowly circle the model
     previewAngle += dt * 0.15;
     const size = Math.max(modelLongest * modelRoot.getLocalScale().x, 0.2);
