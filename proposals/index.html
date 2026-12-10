@@ -43,6 +43,9 @@
   Site information (a site's "info": {"file": "info/<site>.json"}), made by tools/make_site_info.py from the As Water Arrives
   town data: sewers (flowing downstream), water mains, electricity, buildings (tap one for its record) and a sea-level slider that
   floods the 2 m ground model, connected to the sea, and lights the buildings the water reaches.
+  Shared room (shared-room.js): join a room code on each device (or ?room=<code>). The first in is the host and leads;
+  in Tabletop AR every headset sees the table in the same place (the Quest browser's shared WebXR space); "Present on
+  this screen" shows the room on a projector. See the notes at the top of shared-room.js.
   Tour (a site's "tour" list): orbit keyframes {pan: [x, y, z] borough, yaw, pitch, dist, hold}; {proposal: true} frames the first proposal.
 -->
 <style>
@@ -99,27 +102,27 @@
   <h1>Proposals <span class="beta">beta</span></h1>
   <p class="sub">Students' proposals placed on a 3D scan of the site. <a href="../">Design Archive</a></p>
   <label class="l" for="site">Site</label>
-  <select id="site"></select>
+  <select id="site" class="hostonly"></select>
   <label class="l">Show</label>
-  <div class="seg" role="group" aria-label="Existing or proposed">
+  <div class="seg hostonly" role="group" aria-label="Existing or proposed">
     <button type="button" id="mExisting" aria-pressed="true">Existing</button>
     <button type="button" id="mProposed" aria-pressed="false">Proposed</button>
   </div>
   <label class="l">Proposals</label>
-  <div class="list" id="list"></div>
+  <div class="list hostonly" id="list"></div>
   <div class="info" id="info" hidden></div>
   <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
-  <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button><button class="btn ghost" id="water" aria-pressed="true" hidden>Water on</button></div>
+  <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button><button class="btn ghost hostonly" id="water" aria-pressed="true" hidden>Water on</button></div>
   <div id="infoBox" hidden>
     <b>Site information</b> <span class="dim">from As Water Arrives</span>
-    <div class="lay">
+    <div class="lay hostonly">
       <label><input type="checkbox" data-l="sewer"> <i style="background:#b65cff"></i> Sewers</label>
       <label><input type="checkbox" data-l="water"> <i style="background:#2f9bff"></i> Water mains</label>
       <label><input type="checkbox" data-l="electric"> <i style="background:#ffc629"></i> Electricity</label>
       <label><input type="checkbox" data-l="buildings"> <i style="background:#fff"></i> Buildings</label>
     </div>
     <label for="sea" class="dim" id="seaLabel">Sea level: today</label>
-    <input type="range" id="sea" min="0.45" max="6" step="0.05" value="0.45">
+    <input type="range" class="hostonly" id="sea" min="0.45" max="6" step="0.05" value="0.45">
     <div id="seaNote" class="dim"></div>
     <div id="infoCard" hidden></div>
     <p class="dim" id="infoHint" style="margin:6px 0 0">With Buildings on, click a building for its record.</p>
@@ -144,6 +147,8 @@ import * as pc from 'playcanvas';
 // the same headset controls as the catalogue's viewer: PlayCanvas's own XR navigation and controller scripts
 import { XrNavigation } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-navigation.mjs';
 import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-controllers.mjs';
+import { sharedRoom } from './shared-room.js';
+let SR = null;                                         // the shared room (shared-room.js), set up once the page is ready
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search), PREVIEW = params.has('preview');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -276,7 +281,7 @@ async function openSite(s) {
   [scanE, clearedE, ...Object.values(loaded)].forEach((e) => e && e.destroy());
   for (const k of Object.keys(loaded)) delete loaded[k];
   scanE = clearedE = null; stopFlight();
-  renderList(); setMode('existing'); placeView(); soundForSite(); buildLife(s); buildInfo(s);
+  renderList(); setMode('existing'); placeView(); if (SR && (SR.presenting || (app.xr.active && xrKind === pc.XRTYPE_AR && SR.inRoom))) SR.poseTable(); soundForSite(); buildLife(s); buildInfo(s);
   $('soundRow').hidden = !(s.sound || s.tour || s.life?.water); $('sound').hidden = !s.sound; $('tour').hidden = !s.tour; $('water').hidden = !s.life?.water;
   if (!app.xr.active) {                                // arrive from high above, like a drone settling over the site
     const end = orbitNow(); orbit.dist = end.dist * 2.4; orbit.pitch = 70; orbit.yaw = end.yaw - 50; flyTo([end], 4);
@@ -286,6 +291,7 @@ async function openSite(s) {
   if (s.cleared) { clearedE = await loadScan(s.cleared, s.transform); if (clearedE) clearedE.enabled = false; }
   $('vr').disabled = !app.xr.isAvailable(pc.XRTYPE_VR); $('ar').disabled = !app.xr.isAvailable(pc.XRTYPE_AR);
   apply();
+  if (SR && (SR.presenting || (app.xr.active && xrKind === pc.XRTYPE_AR && SR.inRoom))) SR.poseTable();   // placeView reset the table
   const pre = params.get('proposal'); if (pre) { params.delete('proposal'); const p = siteProposals().find((x) => x.file.endsWith(pre)); if (p) choose(p); }
 }
 
@@ -1176,12 +1182,16 @@ function xrPickUpdate(rh, trig, onMenu) {
 app.xr.on('end', () => { cardClose(); setHover(-1); });
 
 // ---------------------------------------------------------------- WebXR
-let xrKind = null;
+let xrKind = null, xrSpace = null;
 function startXR(type) {
   app.scene.gsplat && (app.scene.gsplat.splatBudget = 1000000);       // keep large scans smooth on a headset
   camera.camera.clearColor = type === pc.XRTYPE_AR ? new pc.Color(0, 0, 0, 0) : SKY;
-  app.xr.start(camera.camera, type, pc.XRSPACE_LOCALFLOOR, { callback: (err) => { if (err) status('Could not start: ' + err.message, true); } });
-  xrKind = type;
+  xrKind = type; xrSpace = pc.XRSPACE_LOCALFLOOR;
+  const plain = () => app.xr.start(camera.camera, type, pc.XRSPACE_LOCALFLOOR, { callback: (err) => { if (err) status('Could not start: ' + err.message, true); } });
+  if (SR?.inRoom && type === pc.XRTYPE_AR) {          // in a shared room: the Quest browser's shared space, so the table is in the same place for everyone
+    SR.setPresenting(false);
+    app.xr.start(camera.camera, type, 'shared', { callback: (err) => { if (err) plain(); else xrSpace = 'shared'; } });
+  } else plain();
 }
 $('vr').onclick = () => { if (site?.sound && !snd.userOff) soundStart(); startXR(pc.XRTYPE_VR); };
 $('ar').onclick = () => startXR(pc.XRTYPE_AR);
@@ -1192,18 +1202,20 @@ app.xr.on('start', () => {
   if (xrKind === pc.XRTYPE_VR) {                      // full size, standing at the site's street-level viewpoint
     const s = (mode === 'proposed' && current && current.stand) || site.stand || [site.target[0], site.target[1], site.target[2] + 30];
     world.setLocalPosition(-s[0], -s[1], -s[2]); table.setLocalScale(1, 1, 1); table.setPosition(0, 0, 0);
+  } else if (SR?.inRoom) {                            // tabletop in a shared room: where the room has put it
+    SR.arStarted(xrSpace);
   } else {                                            // tabletop: the site about a metre across, 80 cm high, 1 m in front
     const k = 1 / (site.tableScale || 250);
     world.setLocalPosition(-site.target[0], -site.target[1], -site.target[2]);
     table.setLocalScale(k, k, k); table.setPosition(0, 0.8, -1);
   }
 });
-app.xr.on('end', () => { navOn(false); rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0); $('panel').hidden = false; app.scene.gsplat && (app.scene.gsplat.splatBudget = DESK_BUDGET); camera.camera.clearColor = SKY; placeView(); });
+app.xr.on('end', () => { SR?.arEnded(); navOn(false); rig.setPosition(0, 0, 0); rig.setEulerAngles(0, 0, 0); $('panel').hidden = false; app.scene.gsplat && (app.scene.gsplat.splatBudget = DESK_BUDGET); camera.camera.clearColor = SKY; placeView(); });
 const wasDown = new Map();
 function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src.id + ':' + i, w = wasDown.get(k); wasDown.set(k, d); return d && !w; }
 app.on('update', (dt) => {
   lifeUpdate(dt); soundUpdate(dt);
-  if (!app.xr.active) { flightUpdate(dt); updateOrbit(); return; }
+  if (!app.xr.active) { if (SR?.presenting) return; flightUpdate(dt); updateOrbit(); return; }
   // the right hand's ray: the menu first, then buildings; while it is on either, the trigger doesn't teleport
   const rh = app.xr.input.inputSources.find((s) => s.handedness === 'right');
   let trig = rh?.gamepad ? pressed(rh, 0) : false;      // read every frame, so a trigger held from elsewhere doesn't click
@@ -1213,16 +1225,17 @@ app.on('update', (dt) => {
   for (const src of app.xr.input.inputSources) {
     const gp = src.gamepad; if (!gp) continue;
     const left = src.handedness === 'left', x = gp.axes[2] || 0, y = gp.axes[3] || 0;
-    if (pressed(src, 4)) {
+    const lead = !SR || SR.canLead();
+    if (pressed(src, 4) && lead) {
       if (left) vrMenu(!VRM.open);                     // X: the headset menu
       else { if (mode === 'proposed') setMode('existing'); else $('mProposed').onclick(); VRM.dirty = true; }   // A: existing / proposed
     }
-    if (pressed(src, 5)) { const L = siteProposals(); if (L.length) choose(L[(L.indexOf(current) + 1) % L.length]); VRM.dirty = true; }
+    if (pressed(src, 5) && lead) { const L = siteProposals(); if (L.length) choose(L[(L.indexOf(current) + 1) % L.length]); VRM.dirty = true; }
     if (xrKind === pc.XRTYPE_VR) {
       // moving and turning are the XrNavigation script's, as in the viewer
     } else {
-      if (!left && Math.abs(x) > 0.2) table.rotateLocal(0, -x * 60 * dt, 0);
-      if (left && Math.abs(y) > 0.2) { const s = table.getLocalScale().x * (1 - y * dt); table.setLocalScale(s, s, s); }
+      if (!left && Math.abs(x) > 0.2) { table.rotateLocal(0, -x * 60 * dt, 0); SR?.inRoom && SR.tableMoved(); }
+      if (left && Math.abs(y) > 0.2) { const s = table.getLocalScale().x * (1 - y * dt); table.setLocalScale(s, s, s); SR?.inRoom && SR.tableMoved(); }
     }
   }
 });
@@ -1235,9 +1248,38 @@ function startSite() {
   $('site').value = String(i);
   return sites[i];
 }
+// ---------------------------------------------------------------- shared room (several headsets round one table, and a projector)
+SR = sharedRoom({
+  pc, app, camera, table, world,
+  site: () => site,
+  isAR: () => app.xr.active && xrKind === pc.XRTYPE_AR,
+  getState: () => ({ site: site?.id || null, proposal: current?.file || null, mode, layers: { ...info.layers }, sea: +(+$('sea').value).toFixed(2), water: life.waterOn }),
+  applyState: async (s) => {                           // a guest follows the host
+    if (s.site && s.site !== site?.id) { const i = sites.findIndex((x) => x.id === s.site); if (i >= 0) { $('site').value = String(i); await openSite(sites[i]); } }
+    const p = s.proposal ? siteProposals().find((x) => x.file === s.proposal) : null;
+    if (p && current !== p) await choose(p);
+    if (!p && current) { current = null; $('info').hidden = true; renderList(); }
+    if (s.mode !== mode) setMode(s.mode);
+    let lay = false;
+    for (const k of ['sewer', 'water', 'electric', 'buildings']) if (!!s.layers?.[k] !== !!info.layers[k]) { info.layers[k] = !!s.layers?.[k]; lay = true; const c = document.querySelector(`#infoBox [data-l=${k}]`); if (c) c.checked = info.layers[k]; }
+    if (lay) { applyInfo(); VRM.dirty = true; }
+    if (s.water !== undefined && s.water !== life.waterOn) $('water').onclick();
+    if (s.sea !== undefined && Math.abs(s.sea - +$('sea').value) > 0.001) { $('sea').value = s.sea; $('sea').oninput(); }
+  },
+  setMode: (m) => (m === 'proposed' ? $('mProposed').onclick() : setMode('existing')),
+  step: (d) => { const L = siteProposals(); if (L.length) choose(L[(L.indexOf(current) + d + L.length) % L.length]); },
+  caption: () => {
+    const shown = mode === 'proposed' && current;
+    return { over: site ? site.title : 'Proposals', title: shown ? current.title : (site ? 'The site today' : 'Proposals'), proposed: !!shown,
+      by: shown ? [maskName(current.student, current.consent), current.year].filter(Boolean).join(' · ') : (site?.credit ? 'Scan: ' + site.credit : ''),
+      note: info.level > 0.46 ? `Sea level ${info.level.toFixed(2)} m OD (illustration, not a flood forecast)` : '' };
+  },
+  onPresentEnd: () => { camera.camera.clearColor = SKY; placeView(); },
+});
+
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { XRP, cardBuild, cardDraw, rayBuilding, VRM, vrBuild, vrDraw, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; } };
+window.__prop = { XRP, cardBuild, cardDraw, rayBuilding, VRM, vrBuild, vrDraw, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; }, get sr() { return SR; } };
 </script>
 </body>
 </html>

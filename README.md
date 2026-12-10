@@ -97,3 +97,13 @@ organised into catalogues. Static site — no backend required.
   17 million splats, about 200 MB) streams in levels of detail, so headsets only load what
   they need. A "cleared" scan (existing buildings removed) can be added per site and
   is shown when Proposed is on.
+- Shared room (proposals/shared-room.js): several headsets round one tabletop model. Join the
+  same room code on each device (or open proposals/?room=crit). The first to join is the host
+  (best: the laptop) and chooses the site, proposal, Existing / Proposed, layers, water and sea
+  level for everyone; guests' controls are greyed out and their A/B/X buttons do nothing.
+  In Tabletop AR the headsets use the Quest browser's shared space (chrome://flags → WebXR
+  experiments): the first headset in puts the table 1 m in front of itself, and anyone in AR can
+  turn or scale it. "Present on this screen" shows the room full screen for a projector: caption,
+  live headset count, a tag and view cone per headset, overview / plan / headset views. Keys: O, P,
+  1–9, E existing, Space proposed, ← → proposal, + / − size, F full screen, Esc. Room IDs are
+  atu-proposals-<code>, separate from the catalogue's shared room.
