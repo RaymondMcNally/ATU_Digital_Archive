@@ -66,6 +66,7 @@ export function sharedRoom(o) {
 
   const box = document.createElement('div'); box.id = 'srBox';
   box.innerHTML = `<b>Shared room</b> <span class="dim">several headsets, one model</span>
+    <input id="srName" maxlength="24" autocomplete="off" placeholder="Your name (optional, shown on your headset's tag)" aria-label="Your name" style="width:100%;box-sizing:border-box;margin-top:8px;font:inherit;color:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--rule);background:transparent">
     <div class="r" style="margin-top:8px"><input id="srRoom" value="${esc(new URLSearchParams(location.search).get('room') || 'crit')}" aria-label="Room code" autocomplete="off"><button class="btn" id="srJoin" type="button">Join</button></div>
     <div id="srState" class="dim">Open this page on each headset and join the same room code. Join first on the laptop to lead.</div>
     <button class="btn ghost" id="srPresent" type="button">Present on this screen</button>`;
@@ -84,7 +85,9 @@ export function sharedRoom(o) {
   let peer = null, isHost = false, hostConn = null, roomCode = '', inRoom = false, joining = false, rejoinTimer = null;
   let myRole = 'lobby', lastFromHost = 0, lastState = null, lastStateKey = '', applying = Promise.resolve();
   const guests = {}, roles = {}, lastFromGuest = {};
-  let slots = {};
+  let slots = {}, names = {};                         // the host numbers the headsets and collects the names typed when joining
+  const cleanName = (n) => String(n || '').replace(/[<>&"]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  const myName = () => cleanName($('srName').value);
   // the table: where the model stands in the shared space (p, r) and how big it is (zoom × the site's own table scale)
   let tablePose = { p: [0, 0.8, 0], r: [0, 0, 0, 1], zoom: 1, placed: false };
   let presenting = false, spaceMode = null;
@@ -102,6 +105,7 @@ export function sharedRoom(o) {
     roomCode = $('srRoom').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || 'crit';
     $('srRoom').value = roomCode;
     if (inRoom || joining) return;
+    $('srName').disabled = true; try { localStorage.setItem('atu-shared-name', myName()); } catch { }
     joining = true; $('srJoin').disabled = true; say(`Connecting to room "${roomCode}" …`);
     try { await loadPeerJS(); } catch (e) { joining = false; $('srJoin').disabled = false; return say(e.message, true); }
     peer = new Peer(hostId());
@@ -119,7 +123,7 @@ export function sharedRoom(o) {
       hostConn.on('open', () => {
         inRoom = true; joining = false; isHost = false; lastFromHost = performance.now();
         document.body.classList.add('sr-guest'); $('srJoin').textContent = 'Joined';
-        send(hostConn, { t: 'hello', role: myRole });
+        send(hostConn, { t: 'hello', role: myRole, name: myName() });
         say('Joined as a guest: the host chooses what everyone sees.'); o.onRoomChange?.();
       });
       hostConn.on('data', (m) => { lastFromHost = performance.now(); fromHost(m); });
@@ -138,12 +142,13 @@ export function sharedRoom(o) {
 
   function becameHost() {
     inRoom = true; joining = false; isHost = true; $('srJoin').textContent = 'Hosting';
+    names = {}; if (myName()) names[peer.id] = myName();
     document.body.classList.remove('sr-guest');
     say(`Hosting room "${roomCode}". Open this page on the headsets and join "${roomCode}".`); o.onRoomChange?.();
     peer.on('connection', (c) => {
       c.on('open', () => {
         guests[c.peer] = c; lastFromGuest[c.peer] = performance.now();
-        send(c, { t: 'state', s: o.getState() }); send(c, { t: 'table', ...tablePose }); send(c, { t: 'slots', slots });
+        send(c, { t: 'state', s: o.getState() }); send(c, { t: 'table', ...tablePose }); send(c, { t: 'slots', slots, names });
         updateHud();
       });
       c.on('data', (m) => { lastFromGuest[c.peer] = performance.now(); fromGuest(c.peer, m); });
@@ -152,14 +157,16 @@ export function sharedRoom(o) {
   }
   function dropGuest(id) {
     if (!guests[id]) return;
-    delete guests[id]; delete lastFromGuest[id]; delete roles[id];
-    if (slots[id]) { delete slots[id]; toGuests({ t: 'slots', slots }); }
+    delete guests[id]; delete lastFromGuest[id]; delete roles[id]; delete names[id];
+    if (slots[id]) { delete slots[id]; toGuests({ t: 'slots', slots, names }); }
     removeMarker(id); toGuests({ t: 'leave', id }); updateHud(); say(statusText());
   }
   function fromGuest(id, m) {
     if (m.t === 'hello') {
       roles[id] = m.role;
-      if (m.role === 'headset' && !slots[id]) { const used = new Set(Object.values(slots)); let n = 1; while (used.has(n)) n++; slots[id] = n; toGuests({ t: 'slots', slots }); recolour(); }
+      const nm = cleanName(m.name);
+      if (nm !== (names[id] || '')) { if (nm) names[id] = nm; else delete names[id]; toGuests({ t: 'slots', slots, names }); updateHud(); buildBar(); }
+      if (m.role === 'headset' && !slots[id]) { const used = new Set(Object.values(slots)); let n = 1; while (used.has(n)) n++; slots[id] = n; toGuests({ t: 'slots', slots, names }); recolour(); }
       say(statusText());
     } else if (m.t === 'head') { headFrom(id, m); toGuests({ t: 'head', id, p: m.p, r: m.r }, id); }
     else if (m.t === 'table') { applyTable(m); toGuests({ t: 'table', ...tablePose }, id); }
@@ -168,13 +175,13 @@ export function sharedRoom(o) {
     if (m.t === 'state') { const k = JSON.stringify(m.s); if (k !== lastStateKey) { lastStateKey = k; lastState = m.s; applying = applying.then(() => o.applyState(m.s)).catch(() => { }).then(updateHud); } }
     else if (m.t === 'table') applyTable(m);
     else if (m.t === 'head') headFrom(m.id, m);
-    else if (m.t === 'slots') { slots = m.slots || {}; recolour(); updateHud(); }
+    else if (m.t === 'slots') { slots = m.slots || {}; names = m.names || {}; recolour(); updateHud(); buildBar(); }
     else if (m.t === 'leave') removeMarker(m.id);
   }
   function setRole(r) {
     if (r === myRole) return;
     myRole = r;
-    if (inRoom && !isHost) send(hostConn, { t: 'hello', role: r });
+    if (inRoom && !isHost) send(hostConn, { t: 'hello', role: r, name: myName() });
   }
   function statusText() {
     if (!inRoom) return 'Not in a room.';
@@ -227,7 +234,11 @@ export function sharedRoom(o) {
   const markers = {};
   const colourIndex = (id) => id === hostId() ? 0 : slots[id] ? 1 + ((slots[id] - 1) % (COLOURS.length - 1)) : 1 + [...id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % (COLOURS.length - 1);
   const css3 = (id) => `rgb(${COLOURS[colourIndex(id)].map((v) => Math.round(v * 255)).join(',')})`;
-  const nameOf = (id) => id === hostId() ? 'Host headset' : slots[id] ? `Headset ${slots[id]}` : 'Headset';
+  const nameOf = (id) => {                            // "2 · Aoife" when a name was given, "Headset 2" when not
+    const host = id === hostId(), n = names[id];
+    if (n) return host ? `Host · ${n}` : slots[id] ? `${slots[id]} · ${n}` : n;
+    return host ? 'Host headset' : slots[id] ? `Headset ${slots[id]}` : 'Headset';
+  };
   const ordered = () => Object.keys(markers).sort((a, b) => (a === hostId() ? 0 : slots[a] || 99) - (b === hostId() ? 0 : slots[b] || 99));
   function mat(c) { const m = new pc.StandardMaterial(); m.diffuse = new pc.Color(...c); m.emissive = new pc.Color(...c); m.update(); return m; }
   function markerFor(id) {
@@ -330,7 +341,7 @@ export function sharedRoom(o) {
     for (const m of Object.values(markers)) { m.enabled = true; m.body.enabled = on; }
     if (on) {
       camera.camera.clearColor = new pc.Color(0, 0, 0, 0); poseTable(); setRole('screen');
-      try { document.documentElement.requestFullscreen?.(); } catch { }
+      try { document.documentElement.requestFullscreen?.()?.catch?.(() => { }); } catch { }
       poke();
     } else {
       if (document.fullscreenElement) document.exitFullscreen?.();
@@ -362,7 +373,7 @@ export function sharedRoom(o) {
   bar.addEventListener('click', (e) => {
     const v = e.target.closest('button')?.dataset.v; if (!v) return;
     if (v === '#exit') setPresenting(false);
-    else if (v === '#full') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+    else if (v === '#full') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.()?.catch?.(() => { }); }
     else if (v === '#existing' || v === '#proposed') { o.setMode(v.slice(1)); setTimeout(() => { buildBar(); updateHud(); }, 50); }
     else if (v === '#prev' || v === '#next') o.step(v === '#next' ? 1 : -1);
     else if (v.startsWith('#')) tableAct(v.slice(1));
@@ -374,7 +385,7 @@ export function sharedRoom(o) {
     if (k === 'escape' && !document.fullscreenElement) setPresenting(false);
     else if (k === 'o') chooseView('overview');
     else if (k === 'p') chooseView('plan');
-    else if (k === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+    else if (k === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.()?.catch?.(() => { }); }
     else if (/^[1-9]$/.test(k)) { const id = ordered()[+k - 1]; if (id) chooseView(id); }
     else if (lead && k === 'e') { o.setMode('existing'); setTimeout(buildBar, 50); }
     else if (lead && k === ' ') { e.preventDefault(); o.setMode(o.getState().mode === 'proposed' ? 'existing' : 'proposed'); setTimeout(buildBar, 50); }
@@ -441,6 +452,7 @@ export function sharedRoom(o) {
     }
   });
   setInterval(updateHud, 1000);
+  try { $('srName').value = new URLSearchParams(location.search).get('name') || localStorage.getItem('atu-shared-name') || ''; } catch { }
   $('srJoin').onclick = join;
   $('srRoom').onkeydown = (e) => { if (e.key === 'Enter') join(); };
   $('srPresent').onclick = () => setPresenting(true);
