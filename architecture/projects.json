@@ -360,5 +360,30 @@
     "docs": [],
     "docConsent": false,
     "id": "5th-year-2025-tbc"
+  },
+  {
+    "author": "Ray McNally",
+    "title": "Strandhill Village",
+    "type": "Site Context",
+    "year": "2026",
+    "studio": "",
+    "viewer": "strandhill-village/lod-meta.json",
+    "poster": "../posters/architecture/strandhill-village-ray-mcnally.jpg",
+    "caption": "Strandhill, Co. Sligo: 1 km tile at ITM 560000 E, 835000 N",
+    "notes": "Made from aerial survey data, not photographs: each of the 14 million LiDAR points (about 16 per square metre) is one splat, coloured from the 5 cm orthophoto. Building walls and wet sand have few or no points, so they look thin or empty. Streamed in levels of detail. Contains Irish Public Sector Data (Office of Public Works) licensed under CC BY 4.0. Original on SuperSplat: https://superspl.at/scene/9e22de91",
+    "consent": true,
+    "xr": true,
+    "featured": false,
+    "intro": false,
+    "introUp": "-y",
+    "introTurn": 0,
+    "scale": "1:1",
+    "size": "1 km × 1 km",
+    "materials": "OPW 2023 coastal LiDAR and 5 cm orthophotography",
+    "captured": "2023",
+    "method": "Aerial LiDAR + orthophoto",
+    "docs": [],
+    "docConsent": true,
+    "id": "strandhill-village-ray-mcnally"
   }
 ]
