@@ -145,6 +145,8 @@
   <h1>Shared room</h1>
   <p class="sub">ATU Digital Archive · open this page on every headset in the room. Open it first on the presenter's laptop.</p>
 
+  <label for="myName">Your name <span style="color:#888">(optional, shown on your headset's tag)</span></label>
+  <input id="myName" maxlength="24" autocomplete="off" placeholder="e.g. Aoife" />
   <div class="row">
     <div>
       <label for="room">Room code</label>
@@ -230,6 +232,7 @@ let viewState = { mode: 'overview', follow: null };   // what this screen shows 
 const HEAD_INTERVAL = 200, MODEL_INTERVAL = 66;       // ms: heads 5×/s, a moving model ~15×/s
 
 if (params.get('room')) $('room').value = params.get('room');
+try { $('myName').value = params.get('name') || localStorage.getItem('atu-shared-name') || ''; } catch { }
 function status(msg, warn = false) { $('status').textContent = msg; $('status').className = warn ? 'warn' : ''; if (typeof updateCaption === 'function') updateCaption(); }
 const maskName = (n, ok) => { const w = String(n || '').trim().split(/\s+/); return ok || w.length < 2 ? w.join(' ') : w[0] + ' ' + w[w.length - 1][0] + '.'; };
 
@@ -303,6 +306,10 @@ const MARKER_COLOURS = [[1, 1, 1], [1, .5, .1], [.2, .5, 1], [.3, .85, .3], [1, 
 const COLOUR_NAMES = ['white', 'orange', 'blue', 'green', 'pink', 'yellow', 'purple', 'teal', 'red',
   'lime', 'sky blue', 'magenta', 'gold', 'mint', 'coral', 'lilac', 'brown'];
 let slots = {};                                       // peerId -> number (the host assigns them)
+let names = {};                                       // peerId -> the name typed when joining (the host collects them)
+const cleanName = (n) => String(n || '').replace(/[<>&"]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+const myName = () => cleanName($('myName').value);
+
 function colourIndex(id) {
   if (id === PEER_PREFIX + roomCode) return 0;
   const n = slots[id];
@@ -310,7 +317,11 @@ function colourIndex(id) {
   let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 1 + h % 16;
 }
 const colourName = (id) => COLOUR_NAMES[colourIndex(id)];
-const headsetName = (id) => id === PEER_PREFIX + roomCode ? 'the host headset (white)' : (slots[id] ? `headset ${slots[id]} (${colourName(id)})` : `the ${colourName(id)} headset`);
+const headsetName = (id) => {                         // in sentences: "You are …", "Through the eyes of …"
+  const host = id === PEER_PREFIX + roomCode, n = names[id];
+  if (n) return host ? `${n} (host, white)` : slots[id] ? `${n} (${slots[id]}, ${colourName(id)})` : `${n} (${colourName(id)})`;
+  return host ? 'the host headset (white)' : (slots[id] ? `headset ${slots[id]} (${colourName(id)})` : `the ${colourName(id)} headset`);
+};
 function recolourMarkers() { for (const [id, m] of Object.entries(peerMarkers)) { const c = MARKER_COLOURS[colourIndex(id)]; m.mat.diffuse.set(...c); m.mat.emissive.set(...c); m.mat.update(); } }
 function solidMaterial(c) { const mat = new pc.StandardMaterial(); mat.diffuse = new pc.Color(...c); mat.emissive = new pc.Color(...c); mat.update(); return mat; }
 function markerFor(id) {
@@ -381,7 +392,7 @@ setInterval(() => {
     if (now - lastFromHost > HOST_TIMEOUT) { status('Lost the host. Finding a new host …', true); scheduleRejoin(); }
   }
 }, HB_INTERVAL);
-function dropGuest(id) { delete guests[id]; delete lastFromGuest[id]; delete roles[id]; if (slots[id]) { delete slots[id]; toAllGuests({ t: 'slots', slots }); } refreshWallSelect(); removeMarker(id); toAllGuests({ t: 'leave', id }); status(statusLine()); }
+function dropGuest(id) { delete guests[id]; delete lastFromGuest[id]; delete roles[id]; delete names[id]; if (slots[id]) { delete slots[id]; toAllGuests({ t: 'slots', slots, names }); } refreshWallSelect(); removeMarker(id); toAllGuests({ t: 'leave', id }); status(statusLine()); }
 
 function send(conn, msg) { if (conn && conn.open) conn.send(msg); }
 function toAllGuests(msg, exceptId) { for (const [id, c] of Object.entries(guests)) if (id !== exceptId) send(c, msg); }
@@ -420,13 +431,15 @@ function handleMessage(fromId, msg) {
     removeMarker(msg.id);
   } else if (msg.t === 'hello' && isHost) {
     roles[fromId] = msg.role === 'wall' ? 'wall' : 'headset';
+    const nm = cleanName(msg.name);
+    if (nm !== (names[fromId] || '')) { if (nm) names[fromId] = nm; else delete names[fromId]; toAllGuests({ t: 'slots', slots, names }); }
     if (roles[fromId] === 'headset' && !slots[fromId]) {
       const used = new Set(Object.values(slots)); let n = 1; while (used.has(n)) n++;
-      slots[fromId] = n; toAllGuests({ t: 'slots', slots }); recolourMarkers();
+      slots[fromId] = n; toAllGuests({ t: 'slots', slots, names }); recolourMarkers();
     }
     refreshWallSelect(); status(statusLine());
   } else if (msg.t === 'slots' && !isHost) {
-    slots = msg.slots || {}; recolourMarkers(); status(statusLine());
+    slots = msg.slots || {}; names = msg.names || {}; recolourMarkers(); refreshWallSelect(); status(statusLine());
   } else if (msg.t === 'wall' && !isHost) {
     wallState = { mode: ['follow', 'plan'].includes(msg.mode) ? msg.mode : 'overview', follow: msg.follow || null };
     if (!presenting || WALL) viewState = { ...wallState };
@@ -437,7 +450,8 @@ function handleMessage(fromId, msg) {
 function join() {
   roomCode = $('room').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') || 'studio';
   $('room').value = roomCode;
-  $('join').disabled = true; $('room').disabled = true;
+  $('join').disabled = true; $('room').disabled = true; $('myName').disabled = true;
+  try { localStorage.setItem('atu-shared-name', myName()); } catch { }
   $('panel').classList.add('docked');
   connect();
 }
@@ -501,13 +515,15 @@ function becameHost() {
   $('hostBox').style.display = 'block'; $('guestNote').style.display = 'none';
   $('enterAR').disabled = false; $('enterVR').disabled = false; $('present').disabled = false;
   $('align').value = alignMode;
-  wallState = { mode: 'overview', follow: null }; slots = {}; refreshWallSelect();
+  wallState = { mode: 'overview', follow: null }; slots = {}; names = {};
+  if (myName()) names[peer.id] = myName();            // the host's own headset carries the host's name
+  refreshWallSelect();
   status(statusLine());
   peer.on('connection', (conn) => {
     conn.on('open', () => {
       guests[conn.peer] = conn; lastFromGuest[conn.peer] = performance.now();
       if (currentModel) send(conn, modelState());
-      send(conn, { t: 'wall', ...wallState }); send(conn, { t: 'slots', slots });
+      send(conn, { t: 'wall', ...wallState }); send(conn, { t: 'slots', slots, names });
       status(statusLine());
     });
     conn.on('data', (msg) => handleMessage(conn.peer, msg));
@@ -521,7 +537,7 @@ function becomeGuest(hostId) {
   const conn = peer.connect(hostId, { reliable: true });
   hostConn = conn;
   setTimeout(() => { if (hostConn === conn && !conn.open) { status('Could not reach the host. Trying again …', true); scheduleRejoin(); } }, 8000);
-  conn.on('open', () => { lastFromHost = performance.now(); send(conn, { t: 'hello', role: WALL ? 'wall' : 'headset' }); $('enterAR').disabled = false; $('enterVR').disabled = false; $('present').disabled = false; status(statusLine()); });
+  conn.on('open', () => { lastFromHost = performance.now(); send(conn, { t: 'hello', role: WALL ? 'wall' : 'headset', name: WALL ? '' : myName() }); $('enterAR').disabled = false; $('enterVR').disabled = false; $('present').disabled = false; status(statusLine()); });
   conn.on('data', (msg) => handleMessage(hostId, msg));
   conn.on('close', () => { if (hostConn !== conn) return; status('The host left. Finding a new host …', true); scheduleRejoin(); });
 }
@@ -677,7 +693,11 @@ function updateCaption() {
 // ---------------------------------------------------------------- showcase: wall projectors and "Present on this screen"
 function showcase() { return WALL || presenting; }
 const cssColour = (id) => { const c = MARKER_COLOURS[colourIndex(id)]; return `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`; };
-const shortName = (id) => id === PEER_PREFIX + roomCode ? 'Host headset' : (slots[id] ? `Headset ${slots[id]}` : `${colourName(id)[0].toUpperCase()}${colourName(id).slice(1)} headset`);
+const shortName = (id) => {                           // on tags and buttons: "2 · Aoife", or "Headset 2" with no name
+  const host = id === PEER_PREFIX + roomCode, n = names[id];
+  if (n) return host ? `Host · ${n}` : slots[id] ? `${slots[id]} · ${n}` : n;
+  return host ? 'Host headset' : (slots[id] ? `Headset ${slots[id]}` : `${colourName(id)[0].toUpperCase()}${colourName(id).slice(1)} headset`);
+};
 function orderedHeadsets() { return Object.keys(peerMarkers).sort((a, b) => (a === PEER_PREFIX + roomCode ? 0 : slots[a] || 99) - (b === PEER_PREFIX + roomCode ? 0 : slots[b] || 99)); }
 
 // the stage: a dark floor disc with a fine grid and metre rings, built once as an opaque line mesh so the
@@ -804,7 +824,7 @@ function setPresenting(on) {
   document.body.classList.toggle('present', on);
   stage.enabled = on;
   viewState = isHost ? { ...wallState } : viewState;
-  if (on) { loadWorkInfo(); try { document.documentElement.requestFullscreen?.(); } catch {} poke(); }
+  if (on) { loadWorkInfo(); try { document.documentElement.requestFullscreen?.()?.catch?.(() => { }); } catch {} poke(); }
   else { if (document.fullscreenElement) document.exitFullscreen?.(); $('tags').innerHTML = ''; for (const k of Object.keys(tagEls)) delete tagEls[k]; }
   lastViewKey = ''; buildToolbar(); updateCaption(); status(statusLine());
 }
@@ -826,7 +846,7 @@ function buildToolbar() {
 $('toolbar').addEventListener('click', (e) => {
   const v = e.target.closest('button')?.dataset.v; if (!v) return;
   if (v === '#exit') setPresenting(false);
-  else if (v === '#full') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+  else if (v === '#full') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.()?.catch?.(() => { }); }
   else if (v.startsWith('#')) modelAct(v.slice(1));
   else chooseView(v);
 });
@@ -837,7 +857,7 @@ addEventListener('keydown', (e) => {
   if (k === 'escape' && !document.fullscreenElement) setPresenting(false);
   else if (k === 'o') chooseView('overview');
   else if (k === 'p') chooseView('plan');
-  else if (k === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+  else if (k === 'f') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.()?.catch?.(() => { }); }
   else if (/^[1-9]$/.test(k)) { const id = orderedHeadsets()[Number(k) - 1]; if (id) chooseView(id); }
   else if (isHost && (k === 'arrowleft' || k === 'arrowright')) modelAct(k === 'arrowleft' ? 'left' : 'right');
   else if (isHost && (k === '+' || k === '=' || k === '-')) modelAct(k === '-' ? 'smaller' : 'bigger');
