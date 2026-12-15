@@ -115446,7 +115446,8 @@ const createViewer = async (options) => {
     const disposeCanvas = initCanvas(global);
     // start the application
     app.start();
-    camera.addComponent('camera');
+    // ATU archive: the engine's default far clip is 1 km, which culls whole tiles of large site scans (e.g. Strandhill, 4.6 km)
+    camera.addComponent('camera', { farClip: 20000 });
     // a load continuation can outlive a destroy, so anything that resumes after an await checks
     // this before touching the app
     let destroyed = false;
