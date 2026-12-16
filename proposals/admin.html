@@ -61,7 +61,11 @@
   <section class="card">
     <h2>Add a proposal</h2>
     <div class="grid">
-      <div class="full"><label class="f" for="nFile">GLB file (exported from the Sligo Site Models 3D site kit, not moved)</label><input type="file" id="nFile" accept=".glb,model/gltf-binary"></div>
+      <div class="full"><label class="f" for="nFile">Model file: GLB, OBJ or STL, modelled on the Sligo Site Models 3D site kit and not moved</label><input type="file" id="nFile" accept=".glb,model/gltf-binary,.obj,.mtl,.stl" multiple>
+        <p class="note" style="margin:6px 0 0">An OBJ or STL (from Revit, Rhino, SketchUp, Archicad…) is turned into a GLB here. For an OBJ, choose the .obj and its .mtl together to keep the colours; an STL has no colours and comes in light grey. The page works out whether the file is Z up or Y up and in metres, millimetres or feet from where it lands; change it below if the check says it's wrong.</p></div>
+      <div class="full" id="nConv" hidden><label class="f" style="display:inline">Read the file as</label>
+        <select id="nUp" style="width:auto"><option value="auto">Up axis: work it out</option><option value="z">Z up (most CAD, Revit)</option><option value="y">Y up</option></select>
+        <select id="nUnits" style="width:auto"><option value="auto">Units: work them out</option><option value="m">metres</option><option value="mm">millimetres</option><option value="cm">centimetres</option><option value="ft">feet</option><option value="in">inches</option></select></div>
       <div class="full" id="nCheck"></div>
       <div><label class="f" for="nTitle">Title</label><input type="text" id="nTitle"></div>
       <div><label class="f" for="nStudent">Student</label><input type="text" id="nStudent"></div>
@@ -95,6 +99,7 @@
   </section>
 </main>
 
+<script src="mesh-import.js"></script>
 <script>
 (async function () {
   'use strict';
@@ -200,25 +205,40 @@
     return L;
   }
 
-  let staged = null;
+  let staged = null, parsed = null;
   async function checkFile() {
-    const f = $('nFile').files[0]; staged = null; $('add').disabled = true; $('nCheck').innerHTML = '';
-    if (!f) return;
+    const files = [...$('nFile').files]; staged = null; $('add').disabled = true; $('nCheck').innerHTML = '';
+    if (!files.length) { $('nConv').hidden = true; return; }
     try {
-      const buf = await f.arrayBuffer(), info = glbInfo(buf), s = DATA.sites.find((x) => x.id === $('nSite').value) || DATA.sites[0];
-      if (!s) throw new Error('There are no sites to place it on.');
+      if (!DATA.sites.length) throw new Error('There are no sites to place it on.');
+      let f = files.find((x) => /\.glb$/i.test(x.name)), buf, conv = null;
+      if (f) { buf = await f.arrayBuffer(); $('nConv').hidden = true; }
+      else {
+        // OBJ (+ MTL) or STL: convert to a GLB in the borough grid
+        $('nCheck').innerHTML = '<div class="note">Reading the model…</div>';
+        if (!parsed || parsed.key !== files.map((x) => x.name + x.size).join('|')) { parsed = await MeshImport.read(files); parsed.key = files.map((x) => x.name + x.size).join('|'); }
+        const r = MeshImport.toGLB(parsed, { up: $('nUp').value, units: $('nUnits').value }, DATA.sites);
+        buf = r.glb; $('nConv').hidden = false;
+        f = { name: parsed.name.replace(/\.\w+$/, '') + '.glb' };
+        conv = [['ok', `Converted from ${parsed.kind} to GLB: read as ${r.used.up.toUpperCase()} up, in ${r.unitName}${$('nUp').value === 'auto' || $('nUnits').value === 'auto' ? ' (worked out from where it lands)' : ''}.`]];
+        if (parsed.kind === 'OBJ' && !parsed.hasMtl) conv.push(['warn', parsed.mtlWanted ? `No colours: choose ${parsed.mtlWanted} together with the .obj to keep them.` : 'No .mtl chosen: it will be light grey.']);
+        if (parsed.kind === 'STL') conv.push(['ok', 'STL has no colours: it will be light grey.']);
+      }
+      const info = glbInfo(buf);
       // guess the site from where the model is
       const best = DATA.sites.map((x) => [x, Math.hypot((info.mn[0] + info.mx[0]) / 2 - x.target[0], (info.mn[2] + info.mx[2]) / 2 - x.target[2])]).sort((a, b) => a[1] - b[1])[0];
       if (best && best[1] < 300) $('nSite').value = best[0].id;
       const site = DATA.sites.find((x) => x.id === $('nSite').value);
       const L = placement(info, site);
+      if (conv) L.unshift(...conv);
       $('nCheck').innerHTML = L.map(([c, t]) => `<div class="${c}">${c === 'ok' ? '✓' : '⚠'} ${esc(t)}</div>`).join('');
       if (!$('nTitle').value) $('nTitle').value = f.name.replace(/\.glb$/i, '').replace(/[_-]+/g, ' ');
       staged = { name: f.name, bytes: new Uint8Array(buf), info };
       $('add').disabled = info.bytes > 25 * 1048576;
     } catch (e) { $('nCheck').innerHTML = `<div class="warn">⚠ ${esc(e.message)}</div>`; }
   }
-  $('nFile').onchange = checkFile; $('nSite').onchange = () => { if (staged) checkFile(); };
+  $('nFile').onchange = () => { parsed = null; $('nUp').value = $('nUnits').value = 'auto'; checkFile(); };
+  $('nUp').onchange = $('nUnits').onchange = () => checkFile(); $('nSite').onchange = () => { if (staged) checkFile(); };
   $('add').onclick = () => {
     if (!staged) return;
     const site = $('nSite').value, safe = staged.name.replace(/[^A-Za-z0-9._-]+/g, '_'), file = `models/${site}/${safe}`;
@@ -227,7 +247,7 @@
     pending[file] = { bytes: staged.bytes, url };
     const p = { site, title: $('nTitle').value.trim() || safe, student: $('nStudent').value.trim(), consent: $('nConsent').checked, year: $('nYear').value.trim(), file, notes: $('nNotes').value.trim() };
     const k = DATA.proposals.findIndex((x) => x.file === file); if (k >= 0) DATA.proposals[k] = p; else DATA.proposals.push(p);
-    ['nTitle', 'nStudent', 'nYear', 'nNotes'].forEach((id) => { $(id).value = ''; }); $('nConsent').checked = false; $('nFile').value = ''; $('nCheck').innerHTML = ''; staged = null; $('add').disabled = true;
+    ['nTitle', 'nStudent', 'nYear', 'nNotes'].forEach((id) => { $(id).value = ''; }); $('nConsent').checked = false; $('nFile').value = ''; $('nCheck').innerHTML = ''; $('nConv').hidden = true; parsed = null; staged = null; $('add').disabled = true;
     render(); status('Added to the list. Preview it, then publish.', 'ok');
   };
 

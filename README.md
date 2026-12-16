@@ -88,6 +88,9 @@ organised into catalogues. Static site — no backend required.
 - proposals/admin.html: the switch that opens the page to visitors (off while in beta), the list
   of proposals, adding a GLB with an automatic placement check, preview and publish (same GitHub
   token as the catalogue admin). Closed, the page can still be opened with proposals/?preview=1.
+- Models can be added as GLB, OBJ (choose the .mtl with it to keep colours) or STL. proposals/mesh-import.js
+  turns OBJ/STL into a GLB in the borough grid, working out Z up / Y up and metres, mm, cm, ft or inches
+  from where the model lands (it must be near a site at a sensible level); the admin can override both.
 - Students model on the 3D site kit from Sligo Site Models (also beta) and export GLB without
   moving it, so every proposal is already in the borough grid:
   x = ITM E − 567100.1, y = m OD (Malin Head), z = −(ITM N − 833788.2).
