@@ -103,7 +103,7 @@
      {
       "name": "water against the quay",
       "file": "water",
-      "gain": 1.0,
+      "gain": 1,
       "ref": 5,
       "points": [
        [
@@ -388,7 +388,7 @@
        [
         1622.2,
         3.57,
-        -2468.0
+        -2468
        ],
        [
         1626.45,
