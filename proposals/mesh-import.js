@@ -99,24 +99,32 @@
     const add = (arr, target) => { const b = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); chunks.push(b); bufferViews.push({ buffer: 0, byteOffset: off, byteLength: b.byteLength, target }); off += b.byteLength; const pad = (4 - (off % 4)) % 4; if (pad) { chunks.push(new Uint8Array(pad)); off += pad; } return bufferViews.length - 1; };
     for (const pr of P.prims) {
       const nT = pr.idx ? pr.idx.length / 3 : P.pos.length / 9; if (!nT) continue;
-      // flat-shaded: three vertices of its own per triangle (CAD models are faceted)
-      const pos = new Float32Array(nT * 9), nor = new Float32Array(nT * 9), mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
-      let k = 0;
+      // flat-shaded, but corners that share a point and a face direction share a vertex (CAD faces are fans of coplanar triangles)
+      const pos = [], nor = [], ind = [], seen = new Map(), mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+      const corner = (vi, p, n) => {
+        const key = (pr.idx ? vi : p.map((x) => Math.round(x * 1e4)).join(',')) + '|' + n.map((x) => Math.round(x * 200)).join(',');
+        let k = seen.get(key);
+        if (k === undefined) { k = pos.length / 3; seen.set(key, k); pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); for (let r = 0; r < 3; r++) { if (p[r] < mn[r]) mn[r] = p[r]; if (p[r] > mx[r]) mx[r] = p[r]; } }
+        ind.push(k);
+      };
       for (let t = 0; t < nT; t++) {
-        const a = vert(pr.idx ? pr.idx[t * 3] : t * 3), b = vert(pr.idx ? pr.idx[t * 3 + 1] : t * 3 + 1), c = vert(pr.idx ? pr.idx[t * 3 + 2] : t * 3 + 2);
+        const ia = pr.idx ? pr.idx[t * 3] : t * 3, ib = pr.idx ? pr.idx[t * 3 + 1] : t * 3 + 1, ic = pr.idx ? pr.idx[t * 3 + 2] : t * 3 + 2;
+        const a = vert(ia), b = vert(ib), c = vert(ic);
         const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const L = Math.hypot(...n);
         if (!(L > 1e-12)) continue;                                                  // drop degenerate triangles
         n = n.map((x) => x / L);
-        for (const p of [a, b, c]) { for (let r = 0; r < 3; r++) { pos[k + r] = p[r]; nor[k + r] = n[r]; if (p[r] < mn[r]) mn[r] = p[r]; if (p[r] > mx[r]) mx[r] = p[r]; } k += 3; }
+        corner(ia, a, n); corner(ib, b, n); corner(ic, c, n);
       }
-      if (!k) continue; tris += k / 9;
-      const pv = add(pos.subarray(0, k), 34962), nv = add(nor.subarray(0, k), 34962);
-      accessors.push({ bufferView: pv, componentType: 5126, count: k / 3, type: 'VEC3', min: mn, max: mx });
-      accessors.push({ bufferView: nv, componentType: 5126, count: k / 3, type: 'VEC3' });
+      if (!ind.length) continue; tris += ind.length / 3;
+      const nv0 = pos.length / 3, I = nv0 < 65536 ? new Uint16Array(ind) : new Uint32Array(ind);
+      const pv = add(new Float32Array(pos), 34962), nv = add(new Float32Array(nor), 34962), iv = add(I, 34963);
+      accessors.push({ bufferView: pv, componentType: 5126, count: nv0, type: 'VEC3', min: mn, max: mx });
+      accessors.push({ bufferView: nv, componentType: 5126, count: nv0, type: 'VEC3' });
+      accessors.push({ bufferView: iv, componentType: nv0 < 65536 ? 5123 : 5125, count: ind.length, type: 'SCALAR' });
       const m = pr.mat || { color: [0.82, 0.81, 0.78], opacity: 1 };
       materials.push({ name: pr.name, doubleSided: true, alphaMode: m.opacity < 0.99 ? 'BLEND' : 'OPAQUE', pbrMetallicRoughness: { baseColorFactor: [...m.color, m.opacity], metallicFactor: 0, roughnessFactor: 0.9 } });
-      primitives.push({ attributes: { POSITION: accessors.length - 2, NORMAL: accessors.length - 1 }, material: materials.length - 1 });
+      primitives.push({ attributes: { POSITION: accessors.length - 3, NORMAL: accessors.length - 2 }, indices: accessors.length - 1, material: materials.length - 1 });
     }
     if (!primitives.length) throw new Error('No faces found in the file.');
     const json = { asset: { version: '2.0', generator: `ATU Design Archive proposals admin (from ${P.kind})` }, scene: 0, scenes: [{ nodes: [0] }],
