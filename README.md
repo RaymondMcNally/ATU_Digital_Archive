@@ -110,3 +110,7 @@ organised into catalogues. Static site — no backend required.
   live headset count, a tag and view cone per headset, overview / plan / headset views. Keys: O, P,
   1–9, E existing, Space proposed, ← → proposal, + / − size, F full screen, Esc. Room IDs are
   atu-proposals-<code>, separate from the catalogue's shared room.
+- Clearing the site: in Proposed mode the scan is hidden where the model stands (a plan mask of the model,
+  splats more than 0.4 m above the model's lowest ground or slab level nearby), so existing buildings, cars and
+  trees don't show through it; ground and water around it stay. The Clear site button (and the headset menu)
+  turns it off; "clear": false on a proposal in proposals.json turns it off for that proposal.

@@ -113,6 +113,7 @@
   <div class="info" id="info" hidden></div>
   <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
   <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button><button class="btn ghost hostonly" id="water" aria-pressed="true" hidden>Water on</button></div>
+  <div class="row"><button class="btn ghost" id="clearBtn" aria-pressed="true" hidden title="Hide the scan where the proposal stands, so existing buildings don't show through it">Site cleared under the model</button></div>
   <div id="infoBox" hidden>
     <b>Site information</b> <span class="dim">from As Water Arrives</span>
     <div class="lay hostonly">
@@ -230,6 +231,96 @@ function loadProposal(p) {
   });
 }
 
+// ---------------------------------------------------------------- clear the scan under the proposal
+// In Proposed mode the scan's splats are hidden where the model stands: a plan mask of the model (0.5 m cells, grown by a cell),
+// each cell holding the lowest flat surface of the model nearby (its ground, paving or ground-floor slab, by the top of the surface,
+// so a thick toposolid or slab doesn't count from its underside). Splats more than LIFT above that are hidden, so the ground, paths and
+// water around and between the buildings stay, and the existing buildings, cars and trees in the way go. A proposal can opt out
+// with "clear": false in proposals.json; the Clear site button turns it off for a look at both together.
+const CLEAR_GLSL = `
+uniform sampler2D uClrMask; uniform vec4 uClrGrid; uniform vec4 uClrOn; uniform mat4 uClrInv;
+void modifySplatCenter(inout vec3 center) {}
+void modifySplatRotationScale(vec3 originalCenter, vec3 modifiedCenter, inout vec4 rotation, inout vec3 scale) {
+  if (uClrOn.x < 0.5) return;
+  vec3 b = (uClrInv * vec4(modifiedCenter, 1.0)).xyz;                   // borough metres
+  vec2 g = (b.xz - uClrGrid.xy) / uClrGrid.z;
+  if (g.x < 0.0 || g.y < 0.0 || g.x >= uClrGrid.w || g.y >= uClrOn.w) return;
+  float floorY = texelFetch(uClrMask, ivec2(g), 0).r;
+  if (b.y > floorY + uClrOn.y) scale = vec3(0.0);
+}
+void modifySplatColor(vec3 center, inout vec4 color) {}
+`;
+const CLEAR = { on: true, LIFT: 0.4, empty: null, last: null };
+function clearMask(e) {                                     // build the mask once per model
+  if (e.clear !== undefined) return e.clear;
+  const inv = borough.getWorldTransform().clone().invert(), P = [], U = [], wm = new pc.Mat4(), v = new pc.Vec3(), was = e.enabled;
+  e.enabled = true;
+  e.findComponents('render').forEach((r) => r.meshInstances.forEach((mi) => {
+    const pos = [], idx = []; mi.mesh.getPositions(pos); mi.mesh.getIndices(idx);
+    if (!pos.length) return;
+    wm.mul2(inv, mi.node.getWorldTransform());
+    const n = idx.length ? idx.length : pos.length / 3;
+    for (let i = 0; i < n; i++) { const k = idx.length ? idx[i] : i; v.set(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]); wm.transformPoint(v, v); P.push(v.x, v.y, v.z); }
+  }));
+  e.enabled = was;
+  if (P.length < 9) return (e.clear = null);
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (let i = 0; i < P.length; i += 3) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
+  const cell = Math.max(0.5, Math.max(x1 - x0, z1 - z0) / 1000);
+  x0 -= cell * 2; z0 -= cell * 2;
+  const W = Math.ceil((x1 - x0) / cell) + 3, H = Math.ceil((z1 - z0) / cell) + 3, lo = new Float32Array(W * H).fill(1e6), topU = new Float32Array(W * H).fill(1e6), topD = new Float32Array(W * H).fill(1e6);
+  // the plan of every triangle, cell by cell, with the triangle's lowest corner
+  for (let t = 0; t + 8 < P.length; t += 9) {
+    const ax = (P[t] - x0) / cell, az = (P[t + 2] - z0) / cell, bx = (P[t + 3] - x0) / cell, bz = (P[t + 5] - z0) / cell, cx = (P[t + 6] - x0) / cell, cz = (P[t + 8] - z0) / cell;
+    const ux = P[t + 3] - P[t], uy = P[t + 4] - P[t + 1], uz = P[t + 5] - P[t + 2], vx = P[t + 6] - P[t], vy = P[t + 7] - P[t + 1], vz = P[t + 8] - P[t + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, up = ny / (Math.hypot(nx, ny, nz) || 1);
+    const y = Math.min(P[t + 1], P[t + 4], P[t + 7]), flatTop = Math.max(P[t + 1], P[t + 4], P[t + 7]), fu = up > 0.7, fd = up < -0.7;   // floors, ground, roofs; and their undersides
+    const i0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), i1 = Math.min(W - 1, Math.floor(Math.max(ax, bx, cx))), j0 = Math.max(0, Math.floor(Math.min(az, bz, cz))), j1 = Math.min(H - 1, Math.floor(Math.max(az, bz, cz)));
+    const d = (bx - ax) * (cz - az) - (bz - az) * (cx - ax), thin = Math.abs(d) < 1e-6 || (i1 - i0 + 1) * (j1 - j0 + 1) <= 2;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      if (!thin) {                                           // cell overlaps the triangle? (test its centre, widened by half a cell)
+        const px = i + 0.5, pz = j + 0.5, s1 = ((bx - ax) * (pz - az) - (bz - az) * (px - ax)) / d, s2 = ((cx - bx) * (pz - bz) - (cz - bz) * (px - bx)) / d, s3 = ((ax - cx) * (pz - cz) - (az - cz) * (px - cx)) / d, m = -0.75 / Math.max(1, Math.abs(d) ** 0.5);
+        if (s1 < m || s2 < m || s3 < m) continue;
+      }
+      const k = j * W + i; if (y < lo[k]) lo[k] = y; if (fu && flatTop < topU[k]) topU[k] = flatTop; if (fd && flatTop < topD[k]) topD[k] = flatTop;
+    }
+  }
+  // grow the plan by a cell (splats are fuzzy at the facades), and fill each covered cell with the lowest model level
+  // within 12 m, so a model of walls and roofs alone still clears down to its ground floor
+  const R = Math.ceil(12 / cell), tmp = new Float32Array(W * H).fill(1e6), out = new Float32Array(W * H).fill(1e6);
+  // a flat surface's top and its underside (slab, toposolid) are both there: the higher of the two lowest is the walking surface,
+  // whichever way round the faces are wound; cells with only walls take the walls' foot
+  const base = new Float32Array(W * H);
+  for (let k = 0; k < W * H; k++) { const u = topU[k], d = topD[k]; base[k] = u < 1e5 && d < 1e5 ? Math.max(u, d) : u < 1e5 ? u : d < 1e5 ? d : lo[k]; }
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { let m = 1e6; for (let q = Math.max(0, i - R); q <= Math.min(W - 1, i + R); q++) m = Math.min(m, base[j * W + q]); tmp[j * W + i] = m; }
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    let near = false; for (let q = -1; q <= 1 && !near; q++) for (let r = -1; r <= 1; r++) { const jj = j + q, ii = i + r; if (jj >= 0 && jj < H && ii >= 0 && ii < W && lo[jj * W + ii] < 1e5) { near = true; break; } }
+    if (!near) continue;
+    let m = 1e6; for (let q = Math.max(0, j - R); q <= Math.min(H - 1, j + R); q++) m = Math.min(m, tmp[q * W + i]); out[j * W + i] = m;
+  }
+  const tex = new pc.Texture(app.graphicsDevice, { name: 'clear-mask', width: W, height: H, format: pc.PIXELFORMAT_R32F, mipmaps: false, minFilter: pc.FILTER_NEAREST, magFilter: pc.FILTER_NEAREST, addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE, levels: [out] });
+  return (e.clear = { tex, grid: [x0, z0, cell, W], H });
+}
+function clearApply() {                                      // set the scans' uniforms for what is on show
+  const e = mode === 'proposed' && current && current.clear !== false && CLEAR.on ? loaded[current.file] : null, m = e ? clearMask(e) : null;
+  if (!CLEAR.empty) CLEAR.empty = new pc.Texture(app.graphicsDevice, { name: 'clear-none', width: 1, height: 1, format: pc.PIXELFORMAT_R32F, mipmaps: false, levels: [new Float32Array([1e6])] });
+  const inv = borough.getWorldTransform().clone().invert();
+  for (const s of [scanE, clearedE]) {
+    const g = s?.gsplat; if (!g) continue;
+    if (!s.clearSet) { g.setWorkBufferModifier({ glsl: CLEAR_GLSL }); s.clearSet = true; }
+    g.setParameter('uClrMask', m ? m.tex : CLEAR.empty);
+    g.setParameter('uClrGrid', m ? m.grid : [0, 0, 1, 1]);
+    g.setParameter('uClrOn', [m ? 1 : 0, CLEAR.LIFT, 0, m ? m.H : 1]);
+    g.setParameter('uClrInv', inv.data);
+  }
+  CLEAR.last = borough.getWorldTransform().data.slice();
+  const b = $('clearBtn'); if (b) { b.hidden = !(mode === 'proposed' && current && current.clear !== false); b.setAttribute('aria-pressed', CLEAR.on); b.textContent = CLEAR.on ? 'Site cleared under the model' : 'Scan shown under the model'; }
+}
+function clearTick() {                                       // keep the inverse in step when the site moves (orbit, AR table)
+  if (!CLEAR.last || !(scanE || clearedE)) return;
+  const d = borough.getWorldTransform().data; for (let i = 0; i < 16; i++) if (Math.abs(d[i] - CLEAR.last[i]) > 1e-6) { clearApply(); return; }
+}
+
 // ---------------------------------------------------------------- UI
 const sites = DATA.sites || [];
 $('site').innerHTML = sites.map((s, i) => `<option value="${i}">${esc(s.title)}</option>`).join('');
@@ -268,6 +359,7 @@ function apply() {
   if (showProposal) loaded[current.file].enabled = true;
   if (scanE) scanE.enabled = !(mode === 'proposed' && clearedE);
   if (clearedE) clearedE.enabled = mode === 'proposed';
+  clearApply();
   status(statusLine());
 }
 function statusLine() {
@@ -747,6 +839,7 @@ async function buildWater(s, W) {
   e.enabled = life.waterOn; borough.addChild(e); life.ents.push(e); life.water = e;
 }
 function waterButton() { $('water').setAttribute('aria-pressed', life.waterOn); $('water').textContent = life.waterOn ? 'Water on' : 'Water off'; }
+$('clearBtn').onclick = () => { CLEAR.on = !CLEAR.on; clearApply(); VRM.dirty = true; };
 $('water').onclick = () => { life.waterOn = !life.waterOn; if (life.water) life.water.enabled = life.waterOn; waterButton(); };
 
 // ---------------------------------------------------------------- site information: networks, buildings and the sea from As Water Arrives
@@ -1006,6 +1099,7 @@ function vrRows() {
   if (d) for (const [k, n] of [['sewer', 'Sewers'], ['water', 'Water mains'], ['electric', 'Electricity'], ['buildings', 'Buildings']])
     R.push({ label: n, on: !!info.layers[k], sw: INFO_COL[k], act: () => { info.layers[k] = !info.layers[k]; const c = document.querySelector(`#infoBox [data-l=${k}]`); if (c) c.checked = info.layers[k]; applyInfo(); } });
   if (d) R.push({ t: 'sea', label: info.level <= 0.46 ? 'Sea level: today' : `Sea level: ${info.level.toFixed(2)} m OD` });
+  if (mode === 'proposed' && current && current.clear !== false) R.push({ label: 'Clear site under model', on: CLEAR.on, act: () => $('clearBtn').onclick() });
   if (site?.life?.water) R.push({ label: 'Moving water', on: life.waterOn, act: () => $('water').onclick() });
   if (site?.sound) R.push({ label: 'Sound', on: snd.on, act: () => (snd.on ? soundStop(true) : soundStart()) });
   R.push({ label: 'Close menu', act: () => vrMenu(false) });
@@ -1214,7 +1308,7 @@ app.xr.on('end', () => { SR?.arEnded(); navOn(false); rig.setPosition(0, 0, 0); 
 const wasDown = new Map();
 function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src.id + ':' + i, w = wasDown.get(k); wasDown.set(k, d); return d && !w; }
 app.on('update', (dt) => {
-  lifeUpdate(dt); soundUpdate(dt);
+  clearTick(); lifeUpdate(dt); soundUpdate(dt);
   if (!app.xr.active) { if (SR?.presenting) return; flightUpdate(dt); updateOrbit(); return; }
   // the right hand's ray: the menu first, then buildings; while it is on either, the trigger doesn't teleport
   const rh = app.xr.input.inputSources.find((s) => s.handedness === 'right');
