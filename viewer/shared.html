@@ -37,11 +37,14 @@
     &peerhost=… &peerport=443 &peerpath=/ &peersecure=1    your own PeerJS server
 
   Controls in a headset (Touch controllers)
-    Trigger (hold)          grab the model and move/turn it with your hand
-    Both triggers           scale the model (pull apart / push together)
+    The catalogue viewer's own controls (xr-viewer-controls.mjs), driving the one shared model:
+    Both grips              take hold of the model: move it, swing your hands to turn it, spread them to resize it
+    Trigger (AR, hold)      point at a table or the floor and let go to place the model there
     Left stick              glide (the model slides past you)
     Right stick left/right  turn 45° around you   Right stick up/down   step 0.5 m (2 m with the grip)
+    X (or an open palm)     the viewer's menu: place the model, line up with the tape marks, reset, exit
     Grip (tape marks only)  record mark A, then mark B      B / Y    line up again
+    Everyone in the room sees each move.
   Each other device in the room appears as a small coloured block, so you can check the alignment.
 
   Wall view for projectors: shared.html?view=wall&room=studio shows the room on a wall, as an
@@ -191,7 +194,7 @@
     <p><b>Host first.</b> Open this page on the presenter's laptop or tablet and press Join before anyone else. That device chooses the model and moves it with the buttons above.</p>
     <p><b>Headsets.</b> Open the same page, use the same room code, press Join, then Enter shared AR. A small coloured block shows where each other person is.</p>
     <p><b>Tape marks.</b> If the host chose tape marks: touch the front of your controller to mark A on the floor and squeeze the grip, then do the same at mark B. The model stands over mark A. Press B or Y to line up again.</p>
-    <p><b>In a headset.</b> The same feel as the catalogue's viewer, but you move the shared model so everyone stays together: hold the trigger to grab and move it, hold both triggers and pull apart or together to scale it, left stick to glide, right stick left/right to turn 45°, up/down to step up or down (hold the grip for bigger steps). Everyone sees your changes.</p>
+    <p><b>In a headset.</b> The same feel as the catalogue's viewer, but you move the shared model so everyone stays together: squeeze both grips to take hold of it, move your hands to move it, swing them to turn it and spread or bring them together to resize it; in AR, hold the trigger, point at a table or the floor and let go to place it there. Left stick to glide, right stick left/right to turn 45°, up/down to step up or down (hold the grip for bigger steps). X (or an open palm) opens the viewer's menu on your left controller: point the right controller at it and pull the trigger. Everyone sees your changes.</p>
   </details>
 </div>
 
@@ -211,6 +214,7 @@
 <script type="module">
 import * as pc from 'playcanvas';
 import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-controllers.mjs';   // controllers drawn in your hands, as in the viewer
+import { XrPalmMenu, XrArPlacement, XrObjectGrab } from './xr-viewer-controls.mjs';                                 // the viewer's own grab, AR placement and menu
 
 const $ = (id) => document.getElementById(id);
 const params = new URL(location.href).searchParams;
@@ -930,11 +934,12 @@ app.xr.on('start', () => {
   // in shared space the host places a freshly chosen model 1 m in front of where they are looking
   setTimeout(() => {
     if (isHost && !hasPlacedOnce && currentModel && alignMode === 'shared') {
+      if (app.xr.type === pc.XRTYPE_AR && app.xr.hitTest.supported) arPlace.start();   // and the host can then point to a table
       const f = camera.forward.clone(); f.y = 0; f.normalize();
       const p = camera.getPosition();
       modelRoot.setPosition(p.x + f.x, Math.max(0.6, p.y - 0.6), p.z + f.z);
       hasPlacedOnce = true;
-      broadcastModel();
+      broadcastModel(); objGrab.place();
     }
   }, 1500);                                           // give the shared space a moment to settle (it may reset once)
   status(statusLine());
@@ -944,35 +949,29 @@ app.xr.on('end', () => {
   camera.camera.clearColor = CLEAR_AR; status(statusLine());
 });
 
-// Controls, matched to the catalogue viewer's but driving the one shared model, so everyone stays
-// lined up with the room: trigger (one hand) grabs and moves the model; both triggers scale it;
-// left stick glides (the model slides past you); right stick left/right turns 45° around you,
-// up/down steps 0.5 m (2 m with the grip held); B/Y lines up with the tape marks again.
-let grab = null;                                      // { src, offPos, offRot }
-const holding = new Set();                            // input sources with the trigger down
-let pinch = null;                                     // { d0, s0, mid0 } while both triggers are held
-function startGrab(src) {
-  const cRot = src.getRotation(), cPos = src.getPosition();
-  const inv = cRot.clone().invert();
-  grab = { src, offPos: inv.transformVector(modelRoot.getPosition().clone().sub(cPos)), offRot: inv.clone().mul(modelRoot.getRotation()) };
-}
-function startPinch() {
-  const [a, b] = [...holding]; const pa = a.getPosition(), pb = b.getPosition();
-  const mid = pa.clone().add(pb).mulScalar(0.5);
-  pinch = { a, b, d0: Math.max(pa.distance(pb), 0.02), s0: modelRoot.getLocalScale().x, mid0: mid, p0: modelRoot.getPosition().clone() };
-  grab = null;
-}
-app.xr.input.on('selectstart', (src) => {
-  if (!src.grip && !src.hand) return;
-  holding.add(src);
-  if (holding.size >= 2) startPinch(); else startGrab(src);
-});
-app.xr.input.on('selectend', (src) => {
-  holding.delete(src);
-  if (pinch) { pinch = null; if (holding.size === 1) startGrab([...holding][0]); }
-  else if (grab && grab.src === src) grab = null;
-  hasPlacedOnce = true; broadcastModel();
-});
+// Controls: the catalogue viewer's own (its grab, AR placement and menu), driving the one shared
+// model so everyone stays lined up with the room: both grips hold the model (move, turn, resize);
+// in AR a held trigger points where to place it; left stick glides (the model slides past you);
+// right stick left/right turns 45° around you, up/down steps 0.5 m (2 m with the grip held);
+// X opens the menu; B/Y lines up with the tape marks again.
+const objGrab = new XrObjectGrab(app, modelRoot, rig, false);
+objGrab.place = function () { this.end(); this.pinLocal.set(0, 0, 0); this.placedScale = (modelRoot.getLocalScale().x || 1) / (this.homeScale.x || 1); };
+const grabBegin = objGrab.begin.bind(objGrab);
+objGrab.begin = function () { grabBegin(); this.placedScale = (modelRoot.getLocalScale().x || 1) / (this.homeScale.x || 1); };   // each grab resizes ×¼–×4 from where it is
+const xrMenu = new XrPalmMenu(app, camera, [
+  { label: () => 'Place on a table or floor', visible: () => app.xr.type === pc.XRTYPE_AR && !!currentModel, action: () => { objGrab.place(); arPlace.start(); } },
+  { label: () => 'Line up with the tape marks', visible: () => app.xr.type === pc.XRTYPE_AR && alignMode === 'marks', action: () => startCalibration() },
+  { label: () => 'Reset the model', visible: () => !!currentModel, action: () => {
+    modelRoot.setLocalPosition(...HOME); modelRoot.setLocalEulerAngles(0, 0, 0); fitScale(); objGrab.place(); hasPlacedOnce = true; broadcastModel(); } },
+  { label: () => (app.xr.type === pc.XRTYPE_AR ? 'Exit AR' : 'Exit VR'), action: () => { try { app.xr.end(); } catch { /* already ending */ } } },
+]);
+const arPlace = new XrArPlacement(app, rig, camera, objGrab,
+  (source) => app.xr.visibilityState !== 'visible' || xrMenu.pointsAt(source) || !!calib.step,
+  (input) => ({ hand: 'Pinch, point at a floor or table, then let go', controller: 'Hold the trigger, point at a floor or table, then let go',
+    screen: 'Touch a floor or table to place, two fingers to resize and turn' })[input]);
+app.xr.input.on('selectstart', (src) => { xrMenu.select(src); });   // a trigger on the menu presses its row
+app.xr.on('start', () => { objGrab.place(); });
+app.xr.on('end', () => { arPlace.stop(); objGrab.end(); });
 const snapReady = new Map();                          // per controller and axis: the stick has come back to centre
 function snapOnce(src, axis, v) {                     // a flick past 0.5 fires once until the stick returns under 0.25
   const k = src.id + axis, ready = snapReady.get(k) !== false;
@@ -988,7 +987,7 @@ function turnModelAroundMe(deg) {                     // as the viewer turns you
   modelRoot.setRotation(q.clone().mul(modelRoot.getRotation()));
 }
 
-let lastHeadSent = 0, lastModelSent = 0, previewAngle = 0;
+let lastHeadSent = 0, lastModelSent = 0, previewAngle = 0, wasMoving = false;
 const bWasDown = new Map();
 app.on('update', (dt) => {
   smoothMarkers(dt);
@@ -1003,28 +1002,15 @@ app.on('update', (dt) => {
   }
   let changed = false;
 
-  if (pinch) {                                         // both triggers: pull apart to enlarge, together to shrink, about the hands' midpoint
-    const pa = pinch.a.getPosition(), pb = pinch.b.getPosition();
-    if (pa && pb) {
-      const k = Math.min(Math.max(pa.distance(pb) / pinch.d0, 0.02), 50), s2 = Math.min(Math.max(pinch.s0 * k, 0.001), 50), f = s2 / pinch.s0;
-      const mid = pa.clone().add(pb).mulScalar(0.5);
-      modelRoot.setLocalScale(s2, s2, s2);
-      modelRoot.setPosition(mid.clone().add(pinch.p0.clone().sub(pinch.mid0).mulScalar(f)));
-      changed = true;
-    }
-  }
-  if (grab) {
-    const cRot = grab.src.getRotation(), cPos = grab.src.getPosition();
-    if (cRot && cPos) {
-      modelRoot.setRotation(cRot.clone().mul(grab.offRot));
-      modelRoot.setPosition(cPos.clone().add(cRot.transformVector(grab.offPos)));
-      changed = true;
-    }
-  }
+  objGrab.enabled = !calib.step && !!currentModel;     // the grips mark the tape marks while lining up
+  const moving = !!objGrab.first || !!arPlace.gliding;
+  if (moving) changed = true;                         // a grab or a placing moves the model for everyone
+  else if (wasMoving) { changed = true; lastModelSent = 0; }   // and where it ends up is always sent
+  wasMoving = moving;
   for (const src of app.xr.input.inputSources) {
     const gp = src.gamepad;
     if (!gp) continue;
-    if (gp.axes.length >= 4 && !pinch) {
+    if (gp.axes.length >= 4 && !objGrab.first) {
       const x = gp.axes[2], y = gp.axes[3];
       if (src.handedness === 'left') {                // glide: the model slides the other way, 1.5 m/s like the viewer
         if (Math.hypot(x, y) > 0.1) {
