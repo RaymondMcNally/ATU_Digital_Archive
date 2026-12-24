@@ -1,7 +1,7 @@
 const TRACEID_GPU_TIMINGS = "GpuTimings";
 
-const version$1 = "2.24.1";
-const revision = "8597cab";
+const version$1 = "2.24.3";
+const revision = "2e89103";
 function extend(target, ex) {
 	for (const prop in ex) {
 		const copy = ex[prop];
@@ -884,6 +884,7 @@ const math = {
 	}
 };
 
+const toByte = (v) => math.clamp(Math.round(v * 255), 0, 255);
 const srgbToLinear = (c) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 const linearToSrgb = (c) => c <= 31308e-7 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 class Color {
@@ -972,14 +973,9 @@ class Color {
 		if (asArray || r > 1 || g > 1 || b > 1) {
 			return `${r.toFixed(3)}, ${g.toFixed(3)}, ${b.toFixed(3)}, ${a.toFixed(3)}`;
 		}
-		let s = `#${((1 << 24) + (Math.round(r * 255) << 16) + (Math.round(g * 255) << 8) + Math.round(b * 255)).toString(16).slice(1)}`;
+		let s = `#${((1 << 24) + (toByte(r) << 16) + (toByte(g) << 8) + toByte(b)).toString(16).slice(1)}`;
 		if (alpha === true) {
-			const aa = Math.round(a * 255).toString(16);
-			if (this.a < 16 / 255) {
-				s += `0${aa}`;
-			} else {
-				s += aa;
-			}
+			s += toByte(a).toString(16).padStart(2, "0");
 		}
 		return s;
 	}
@@ -3960,6 +3956,9 @@ const isSrgbPixelFormat = (format) => {
 const isIntegerPixelFormat = (format) => {
 	const info = pixelFormatInfo.get(format);
 	return info?.isInt === true || info?.isUint === true;
+};
+const isFloat32PixelFormat = (format) => {
+	return format === PIXELFORMAT_R32F || format === PIXELFORMAT_RG32F || format === PIXELFORMAT_RGB32F || format === PIXELFORMAT_RGBA32F;
 };
 const GLSL_FLOAT = { sampler: "sampler2D", returnType: "vec4" };
 const GLSL_UINT = { sampler: "usampler2D", returnType: "uvec4" };
@@ -10561,7 +10560,7 @@ class WebgpuTexture {
 				desc.minFilter = "nearest";
 				desc.mipmapFilter = "nearest";
 			} else {
-				const forceNearest = !device.textureFloatFilterable && (texture.format === PIXELFORMAT_RGBA32F || texture.format === PIXELFORMAT_RGBA16F);
+				const forceNearest = !device.textureFloatFilterable && isFloat32PixelFormat(texture.format);
 				if (forceNearest || this.texture.format === PIXELFORMAT_DEPTHSTENCIL || isIntegerPixelFormat(this.texture.format)) {
 					desc.magFilter = "nearest";
 					desc.minFilter = "nearest";
@@ -14039,7 +14038,7 @@ class WebgpuGraphicsDevice extends GraphicsDevice {
 			this._indirectDrawBuffer = null;
 		}
 		if (this._indirectDrawBuffer === null) {
-			this._indirectDrawBuffer = new StorageBuffer(this, this.maxIndirectDrawCount * _indirectEntryByteSize, BUFFERUSAGE_INDIRECT | BUFFERUSAGE_COPY_DST);
+			this._indirectDrawBuffer = new StorageBuffer(this, this.maxIndirectDrawCount * _indirectEntryByteSize, BUFFERUSAGE_INDIRECT | BUFFERUSAGE_COPY_DST | BUFFERUSAGE_COPY_SRC);
 			this._indirectDrawBufferCount = this.maxIndirectDrawCount;
 		}
 	}
@@ -14060,7 +14059,7 @@ class WebgpuGraphicsDevice extends GraphicsDevice {
 			this._indirectDispatchBuffer = null;
 		}
 		if (this._indirectDispatchBuffer === null) {
-			this._indirectDispatchBuffer = new StorageBuffer(this, this.maxIndirectDispatchCount * _indirectDispatchEntryByteSize, BUFFERUSAGE_INDIRECT | BUFFERUSAGE_COPY_DST);
+			this._indirectDispatchBuffer = new StorageBuffer(this, this.maxIndirectDispatchCount * _indirectDispatchEntryByteSize, BUFFERUSAGE_INDIRECT | BUFFERUSAGE_COPY_DST | BUFFERUSAGE_COPY_SRC);
 			this._indirectDispatchBufferCount = this.maxIndirectDispatchCount;
 		}
 	}
@@ -19200,7 +19199,7 @@ const addVariantDefines = (defines, key) => {
 	if (key & VARIANT_COLOR_UNFILTERABLE) defines.set("SCENE_COLORMAP_UNFILTERABLE", "");
 	if (key & VARIANT_COLOR_GAMMA) defines.set("SCENE_COLORMAP_GAMMA", "");
 };
-const isUnfilterable = (device, format) => !device.textureFloatFilterable && (format === PIXELFORMAT_R32F || format === PIXELFORMAT_RG32F || format === PIXELFORMAT_RGB32F || format === PIXELFORMAT_RGBA32F);
+const isUnfilterable = (device, format) => !device.textureFloatFilterable && isFloat32PixelFormat(format);
 class ComputeParameter {
 	value;
 }
@@ -20076,6 +20075,7 @@ let TouchDevice$1 = class TouchDevice extends EventHandler {
 	_endHandler;
 	_moveHandler;
 	_cancelHandler;
+	_prevTouchAction = "";
 	constructor(element) {
 		super();
 		this._startHandler = this._handleTouchStart.bind(this);
@@ -20089,6 +20089,11 @@ let TouchDevice$1 = class TouchDevice extends EventHandler {
 			this.detach();
 		}
 		this._element = element;
+		const style = element.style;
+		if (style) {
+			this._prevTouchAction = style.touchAction;
+			style.touchAction = "none";
+		}
 		this._element.addEventListener("touchstart", this._startHandler, false);
 		this._element.addEventListener("touchend", this._endHandler, false);
 		this._element.addEventListener("touchmove", this._moveHandler, false);
@@ -20100,6 +20105,10 @@ let TouchDevice$1 = class TouchDevice extends EventHandler {
 			this._element.removeEventListener("touchend", this._endHandler, false);
 			this._element.removeEventListener("touchmove", this._moveHandler, false);
 			this._element.removeEventListener("touchcancel", this._cancelHandler, false);
+			const style = this._element.style;
+			if (style) {
+				style.touchAction = this._prevTouchAction;
+			}
 		}
 		this._element = null;
 	}
@@ -20110,7 +20119,9 @@ let TouchDevice$1 = class TouchDevice extends EventHandler {
 		this.fire("touchend", new TouchEvent(this, e));
 	}
 	_handleTouchMove(e) {
-		e.preventDefault();
+		if (e.cancelable) {
+			e.preventDefault();
+		}
 		this.fire("touchmove", new TouchEvent(this, e));
 	}
 	_handleTouchCancel(e) {
@@ -42267,6 +42278,10 @@ class Asset extends EventHandler {
 		const oldFile = this._file;
 		const newFile = value ? new AssetFile(value.url, value.filename, value.hash, value.size, value.opt, value.contents) : null;
 		if (!!newFile !== !!oldFile || newFile && !newFile.equals(oldFile)) {
+			const oldUrl = this.getFileUrl();
+			if (oldUrl) {
+				this.registry?._loader.clearCache(oldUrl, this.type);
+			}
 			this._file = newFile;
 			this.fire("change", this, "file", newFile, oldFile);
 			this.reload();
@@ -62067,6 +62082,7 @@ class GSplatUnifiedSorter extends EventHandler {
 	// true if we have new version to process
 	hasNewVersion = false;
 	pendingSorted = null;
+	lastSorted = null;
 	centersSet = /* @__PURE__ */ new Set();
 	_destroyed = false;
 	scene = null;
@@ -62100,7 +62116,7 @@ class GSplatUnifiedSorter extends EventHandler {
 		}
 		const orderData = new Uint32Array(msgData.order);
 		this.jobsInFlight--;
-		if (this.pendingSorted) {
+		if (this.pendingSorted && this.pendingSorted !== this.lastSorted) {
 			this.releaseOrderData(this.pendingSorted.orderData);
 		}
 		this.pendingSorted = {
@@ -62110,11 +62126,19 @@ class GSplatUnifiedSorter extends EventHandler {
 		};
 	}
 	applyPendingSorted() {
-		if (this.pendingSorted) {
-			const { count, version, orderData } = this.pendingSorted;
+		const pending = this.pendingSorted;
+		if (pending) {
 			this.pendingSorted = null;
-			this.fire("sorted", count, version, orderData);
-			this.releaseOrderData(orderData);
+			this.fire("sorted", pending.count, pending.version, pending.orderData);
+			if (this.lastSorted && this.lastSorted !== pending) {
+				this.releaseOrderData(this.lastSorted.orderData);
+			}
+			this.lastSorted = pending;
+		}
+	}
+	reapplyLastSorted() {
+		if (!this.pendingSorted && this.lastSorted) {
+			this.pendingSorted = this.lastSorted;
 		}
 	}
 	releaseOrderData(orderData) {
@@ -62125,6 +62149,7 @@ class GSplatUnifiedSorter extends EventHandler {
 	destroy() {
 		this._destroyed = true;
 		this.pendingSorted = null;
+		this.lastSorted = null;
 		this.worker.terminate();
 		this.worker = null;
 	}
@@ -67971,8 +67996,11 @@ class GSplatShadowRenderer {
 			computeUniformBufferFormats: { uniforms: uniformBufferFormat }
 		});
 	}
-	setDataSource(workBuffer) {
+	invalidateCullUpload() {
 		this._compaction?.invalidateUpload();
+	}
+	setDataSource(workBuffer) {
+		this.invalidateCullUpload();
 		this._cullFormatVersion = -1;
 		this.entries.forEach((entry) => {
 			this._configureMaterialWorkBuffer(entry.material);
@@ -68312,6 +68340,7 @@ class GSplatManager {
 		if (this.world.hasOctreeInstances) return;
 		this.world.invalidate({ workBuffer: true });
 		this.sortNeeded = true;
+		this.cpuSorter?.reapplyLastSorted();
 	}
 	destroyCpuSorting() {
 		this.cpuSorter?.destroy();
@@ -68524,6 +68553,7 @@ class GSplatManager {
 		if (this._bakeResult.rebuilt) {
 			this.renderer.update(this._bakeResult.count, this._bakeResult.textureSize);
 			this.renderer.invalidateCullUpload();
+			this.shadowRenderer?.invalidateCullUpload();
 		}
 		if (this._bakeResult.sortNeeded) this.sortNeeded = true;
 		if (lastState) {
@@ -69020,8 +69050,9 @@ void writeSplat(vec3 center, vec4 rotation, vec3 scale, vec4 color) {
 		writeDataColor(color);
 	#endif
 	#ifndef GSPLAT_COLOR_ONLY
-		writeDataTransformA(uvec4(gsplatPackCenterX(center.x), floatBitsToUint(center.y), floatBitsToUint(center.z), packHalf2x16(rotation.xy)));
-		writeDataTransformB(uvec4(packHalf2x16(vec2(rotation.z, scale.x)), packHalf2x16(scale.yz), 0u, 0u));
+		vec4 q = rotation.w < 0.0 ? -rotation : rotation;
+		writeDataTransformA(uvec4(gsplatPackCenterX(center.x), floatBitsToUint(center.y), floatBitsToUint(center.z), packHalf2x16(q.xy)));
+		writeDataTransformB(uvec4(packHalf2x16(vec2(q.z, scale.x)), packHalf2x16(scale.yz), 0u, 0u));
 	#endif
 }
 `;
@@ -69152,8 +69183,9 @@ fn gsplatPackCenterX(x: f32) -> u32 {
 fn writeSplat(center: vec3f, rotation: vec4f, scale: vec3f, color: vec4f) {
 	writeDataColor(color);
 	#ifndef GSPLAT_COLOR_ONLY
-		writeDataTransformA(vec4u(gsplatPackCenterX(center.x), bitcast<u32>(center.y), bitcast<u32>(center.z), pack2x16float(rotation.xy)));
-		writeDataTransformB(vec4u(pack2x16float(vec2f(rotation.z, scale.x)), pack2x16float(scale.yz), 0u, 0u));
+		let q = select(rotation, -rotation, rotation.w < 0.0);
+		writeDataTransformA(vec4u(gsplatPackCenterX(center.x), bitcast<u32>(center.y), bitcast<u32>(center.z), pack2x16float(q.xy)));
+		writeDataTransformB(vec4u(pack2x16float(vec2f(q.z, scale.x)), pack2x16float(scale.yz), 0u, 0u));
 	#endif
 }
 `;
@@ -70486,24 +70518,24 @@ vec3 prepareOutputFromGamma(vec3 gammaColor, float depth) {
 var gsplat_default$3 = `
 #ifndef DITHER_NONE
 	#include "opacityDitherPS"
-	flat varying float id;
+	varying float id;
 #endif
 #if defined(SHADOW_PASS) || defined(PICK_PASS) || defined(PREPASS_PASS)
 	uniform float alphaClip;
 #endif
 #ifdef PREPASS_PASS
-	flat varying float vLinearDepth;
+	varying float vLinearDepth;
 	#include "floatAsUintPS"
 #endif
 #if defined(SCENE_TEXTURE_DEPTH) && !defined(PREPASS_PASS)
-	flat varying float vLinearDepth;
+	varying float vLinearDepth;
 #endif
 #include "sceneTexturesPS"
 #if !defined(SHADOW_PASS) && !defined(PICK_PASS) && !defined(PREPASS_PASS)
 	uniform float alphaClipForward;
 #endif
 varying mediump vec2 gaussianUV;
-flat varying mediump vec4 gaussianColor;
+varying mediump vec4 gaussianColor;
 #if defined(GSPLAT_UNIFIED_ID) && defined(PICK_PASS)
 	flat varying uint vPickId;
 #endif
@@ -70599,13 +70631,13 @@ var gsplat_default$2 = `
 #endif
 #include "gsplatCommonVS"
 varying mediump vec2 gaussianUV;
-flat varying mediump vec4 gaussianColor;
+varying mediump vec4 gaussianColor;
 #ifndef DITHER_NONE
-	flat varying float id;
+	varying float id;
 #endif
 mediump vec4 discardVec = vec4(0.0, 0.0, 2.0, 1.0);
 #if defined(PREPASS_PASS) || defined(SCENE_TEXTURE_DEPTH)
-	flat varying float vLinearDepth;
+	varying float vLinearDepth;
 #endif
 #if defined(GSPLAT_UNIFIED_ID) && defined(PICK_PASS)
 	flat varying uint vPickId;
@@ -71544,18 +71576,18 @@ var gsplat_default$1 = `
 	#ifdef GSPLAT_STOCHASTIC
 		varying @interpolate(flat, either) stochasticId: u32;
 	#else
-		varying @interpolate(flat, either) id: f32;
+		varying id: f32;
 	#endif
 #endif
 #if defined(SHADOW_PASS) || defined(PICK_PASS) || defined(PREPASS_PASS)
 	uniform alphaClip: f32;
 #endif
 #ifdef PREPASS_PASS
-	varying @interpolate(flat, either) vLinearDepth: f32;
+	varying vLinearDepth: f32;
 	#include "floatAsUintPS"
 #endif
 #if defined(SCENE_TEXTURE_DEPTH) && !defined(PREPASS_PASS)
-	varying @interpolate(flat, either) vLinearDepth: f32;
+	varying vLinearDepth: f32;
 #endif
 #include "sceneTexturesPS"
 #if !defined(SHADOW_PASS) && !defined(PICK_PASS) && !defined(PREPASS_PASS)
@@ -71567,7 +71599,7 @@ fn normExp(x: half) -> half {
 	return (exp(x * half(-4.0)) - EXP4) * INV_EXP4;
 }
 varying gaussianUV: half2;
-varying @interpolate(flat, either) gaussianColor: half4;
+varying gaussianColor: half4;
 #if defined(GSPLAT_UNIFIED_ID) && defined(PICK_PASS)
 	varying @interpolate(flat, either) vPickId: u32;
 #endif
@@ -71689,13 +71721,13 @@ var gsplat_default = `
 #endif
 #include "gsplatCommonVS"
 varying gaussianUV: half2;
-varying @interpolate(flat, either) gaussianColor: half4;
+varying gaussianColor: half4;
 #ifndef DITHER_NONE
-	varying @interpolate(flat, either) id: f32;
+	varying id: f32;
 #endif
 const discardVec: vec4f = vec4f(0.0, 0.0, 2.0, 1.0);
 #if defined(PREPASS_PASS) || defined(SCENE_TEXTURE_DEPTH)
-	varying @interpolate(flat, either) vLinearDepth: f32;
+	varying vLinearDepth: f32;
 #endif
 #if defined(GSPLAT_UNIFIED_ID) && defined(PICK_PASS)
 	varying @interpolate(flat, either) vPickId: u32;
@@ -71817,14 +71849,14 @@ var<storage, read> sortedIndices: array<u32>;
 var<storage, read> projCache: array<u32>;
 var<storage, read> numSplatsStorage: array<u32>;
 varying gaussianUV: half2;
-varying @interpolate(flat, either) gaussianColor: half4;
+varying gaussianColor: half4;
 #if defined(GSPLAT_STOCHASTIC) && !defined(DITHER_NONE)
 	varying @interpolate(flat, either) stochasticId: u32;
 #elif !defined(DITHER_NONE)
-	varying @interpolate(flat, either) id: f32;
+	varying id: f32;
 #endif
 #if defined(PREPASS_PASS) || defined(SCENE_TEXTURE_DEPTH)
-	varying @interpolate(flat, either) vLinearDepth: f32;
+	varying vLinearDepth: f32;
 #endif
 #if defined(GSPLAT_UNIFIED_ID) && defined(PICK_PASS)
 	varying @interpolate(flat, either) vPickId: u32;
@@ -74930,7 +74962,7 @@ const createResources = async (device, gltf, bufferViews, textures, options, app
 	await Promise.all(promises);
 	return result;
 };
-const applySampler = (texture, gltfSampler) => {
+const getSamplerState = (gltfSampler) => {
 	const getFilter = (filter, defaultValue) => {
 		switch (filter) {
 			case 9728:
@@ -74961,12 +74993,19 @@ const applySampler = (texture, gltfSampler) => {
 				return defaultValue;
 		}
 	};
+	return {
+		minFilter: getFilter(gltfSampler?.minFilter, FILTER_LINEAR_MIPMAP_LINEAR),
+		magFilter: getFilter(gltfSampler?.magFilter, FILTER_LINEAR),
+		addressU: getWrap(gltfSampler?.wrapS, ADDRESS_REPEAT),
+		addressV: getWrap(gltfSampler?.wrapT, ADDRESS_REPEAT)
+	};
+};
+const applySampler = (texture, samplerState) => {
 	if (texture) {
-		gltfSampler = gltfSampler ?? {};
-		texture.minFilter = getFilter(gltfSampler.minFilter, FILTER_LINEAR_MIPMAP_LINEAR);
-		texture.magFilter = getFilter(gltfSampler.magFilter, FILTER_LINEAR);
-		texture.addressU = getWrap(gltfSampler.wrapS, ADDRESS_REPEAT);
-		texture.addressV = getWrap(gltfSampler.wrapT, ADDRESS_REPEAT);
+		texture.minFilter = samplerState.minFilter;
+		texture.magFilter = samplerState.magFilter;
+		texture.addressU = samplerState.addressU;
+		texture.addressV = samplerState.addressV;
 	}
 };
 let gltfTextureUniqueId = 0;
@@ -75097,7 +75136,7 @@ const createTextures = (gltf, images, options) => {
 	const preprocess = options?.texture?.preprocess;
 	const processAsync = options?.texture?.processAsync;
 	const postprocess = options?.texture?.postprocess;
-	const seenImages = /* @__PURE__ */ new Set();
+	const imageTextures = /* @__PURE__ */ new Map();
 	return gltf.textures.map((gltfTexture) => {
 		if (preprocess) {
 			preprocess(gltfTexture);
@@ -75120,13 +75159,24 @@ const createTextures = (gltf, images, options) => {
 		}
 		promise = promise.then((gltfImageIndex) => {
 			gltfImageIndex = gltfImageIndex ?? getTextureSource(gltfTexture);
-			const cloneAsset = seenImages.has(gltfImageIndex);
-			seenImages.add(gltfImageIndex);
-			return images[gltfImageIndex].then((imageAsset) => {
-				const asset = cloneAsset ? cloneTextureAsset(imageAsset) : imageAsset;
-				applySampler(asset.resource, (gltf.samplers ?? [])[gltfTexture.sampler]);
-				return asset;
-			});
+			const samplerState = getSamplerState(gltf.samplers?.[gltfTexture.sampler]);
+			const samplerKey = `${samplerState.minFilter}-${samplerState.magFilter}-${samplerState.addressU}-${samplerState.addressV}`;
+			let textures = imageTextures.get(gltfImageIndex);
+			if (!textures) {
+				textures = /* @__PURE__ */ new Map();
+				imageTextures.set(gltfImageIndex, textures);
+			}
+			let texturePromise = textures.get(samplerKey);
+			if (!texturePromise) {
+				const cloneAsset = textures.size > 0;
+				texturePromise = images[gltfImageIndex].then((imageAsset) => {
+					const asset = cloneAsset ? cloneTextureAsset(imageAsset) : imageAsset;
+					applySampler(asset.resource, samplerState);
+					return asset;
+				});
+				textures.set(samplerKey, texturePromise);
+			}
+			return texturePromise;
 		});
 		if (postprocess) {
 			promise = promise.then((textureAsset) => {
@@ -75396,7 +75446,7 @@ class BinaryHandler extends ResourceHandler {
 		this.addParser(new BinaryParser());
 	}
 	openBinary(data) {
-		return data.buffer;
+		return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
 	}
 }
 
@@ -91300,7 +91350,7 @@ var deJson = {
 	"help.section.fly": "Flugmodus",
 	"help.section.walk": "Gehmodus",
 	"help.section.anim": "Animation",
-	"help.section.modes": "Modus wechseln",
+	"help.tab.global": "Allgemein",
 	"help.action.orbit": "Umkreisen",
 	"help.action.pan": "Schwenken",
 	"help.action.zoom": "Zoomen",
@@ -91323,7 +91373,7 @@ var deJson = {
 	"help.action.show-collision": "Kollision anzeigen",
 	"help.action.play-pause": "Wiedergabe / Pause",
 	"help.action.toggle-controls": "Steuerung umschalten",
-	"help.action.toggle-help": "Info umschalten",
+	"help.action.global-controls": "Allgemeine Steuerung",
 	"help.action.exit-cancel": "Beenden / Abbrechen",
 	"help.action.release-mouse": "Maus freigeben",
 	"help.action.exit-walk": "Gehmodus beenden",
@@ -91346,6 +91396,7 @@ var deJson = {
 	"xr-menu.exit-vr": "VR beenden",
 	"xr-menu.exit-ar": "AR beenden",
 	"xr-menu.ice-cream": "Eiscreme-Modus",
+	"xr-menu.grid": "Bodenraster",
 	"xr-hint.place": "Zusammendrücken, auf Boden oder Tisch zeigen, dann loslassen",
 	"xr-hint.place-controller": "Trigger halten, auf Boden oder Tisch zeigen, dann loslassen",
 	"xr-hint.place-screen": "Boden oder Tisch berühren zum Platzieren, mit zwei Fingern skalieren und drehen",
@@ -91381,7 +91432,7 @@ var enJson = {
 	"help.section.fly": "Fly Mode",
 	"help.section.walk": "Walk Mode",
 	"help.section.anim": "Animation",
-	"help.section.modes": "Mode Switching",
+	"help.tab.global": "Global",
 	"help.action.orbit": "Orbit",
 	"help.action.pan": "Pan",
 	"help.action.zoom": "Zoom",
@@ -91404,7 +91455,7 @@ var enJson = {
 	"help.action.show-collision": "Show Collision",
 	"help.action.play-pause": "Play / Pause",
 	"help.action.toggle-controls": "Toggle Controls",
-	"help.action.toggle-help": "Toggle Info",
+	"help.action.global-controls": "Global Controls",
 	"help.action.exit-cancel": "Exit / Cancel",
 	"help.action.release-mouse": "Release Mouse",
 	"help.action.exit-walk": "Exit Walk",
@@ -91427,6 +91478,7 @@ var enJson = {
 	"xr-menu.exit-vr": "Exit VR",
 	"xr-menu.exit-ar": "Exit AR",
 	"xr-menu.ice-cream": "Ice-cream mode",
+	"xr-menu.grid": "Floor grid",
 	"xr-hint.place": "Pinch, point at a floor or table, then let go",
 	"xr-hint.place-controller": "Hold the trigger, point at a floor or table, then let go",
 	"xr-hint.place-screen": "Touch a floor or table to place, two fingers to resize and turn",
@@ -91457,7 +91509,7 @@ var esJson = {
 	"help.section.fly": "Modo vuelo",
 	"help.section.walk": "Modo caminar",
 	"help.section.anim": "Animación",
-	"help.section.modes": "Cambio de modo",
+	"help.tab.global": "General",
 	"help.action.orbit": "Orbitar",
 	"help.action.pan": "Desplazar",
 	"help.action.zoom": "Zoom",
@@ -91480,7 +91532,7 @@ var esJson = {
 	"help.action.show-collision": "Mostrar colisión",
 	"help.action.play-pause": "Reproducir / Pausar",
 	"help.action.toggle-controls": "Alternar controles",
-	"help.action.toggle-help": "Alternar información",
+	"help.action.global-controls": "Controles generales",
 	"help.action.exit-cancel": "Salir / Cancelar",
 	"help.action.release-mouse": "Liberar ratón",
 	"help.action.exit-walk": "Salir de caminar",
@@ -91503,6 +91555,7 @@ var esJson = {
 	"xr-menu.exit-vr": "Salir de VR",
 	"xr-menu.exit-ar": "Salir de AR",
 	"xr-menu.ice-cream": "Modo helado",
+	"xr-menu.grid": "Cuadrícula del suelo",
 	"xr-hint.place": "Pellizca, apunta al suelo o a una mesa y suelta",
 	"xr-hint.place-controller": "Mantén el gatillo, apunta al suelo o a una mesa y suelta",
 	"xr-hint.place-screen": "Toca el suelo o una mesa para colocar, dos dedos para escalar y rotar",
@@ -91533,7 +91586,7 @@ var frJson = {
 	"help.section.fly": "Mode vol",
 	"help.section.walk": "Mode marche",
 	"help.section.anim": "Animation",
-	"help.section.modes": "Changement de mode",
+	"help.tab.global": "Général",
 	"help.action.orbit": "Orbiter",
 	"help.action.pan": "Panoramique",
 	"help.action.zoom": "Zoom",
@@ -91556,7 +91609,7 @@ var frJson = {
 	"help.action.show-collision": "Afficher les collisions",
 	"help.action.play-pause": "Lecture / Pause",
 	"help.action.toggle-controls": "Basculer les commandes",
-	"help.action.toggle-help": "Basculer les infos",
+	"help.action.global-controls": "Commandes générales",
 	"help.action.exit-cancel": "Quitter / Annuler",
 	"help.action.release-mouse": "Libérer la souris",
 	"help.action.exit-walk": "Quitter la marche",
@@ -91579,6 +91632,7 @@ var frJson = {
 	"xr-menu.exit-vr": "Quitter la VR",
 	"xr-menu.exit-ar": "Quitter l'AR",
 	"xr-menu.ice-cream": "Mode glace",
+	"xr-menu.grid": "Grille au sol",
 	"xr-hint.place": "Pincez, pointez le sol ou une table, puis relâchez",
 	"xr-hint.place-controller": "Maintenez la gâchette, pointez le sol ou une table, puis relâchez",
 	"xr-hint.place-screen": "Touchez le sol ou une table pour placer, deux doigts pour redimensionner et pivoter",
@@ -91609,7 +91663,7 @@ var jaJson = {
 	"help.section.fly": "フライモード",
 	"help.section.walk": "ウォークモード",
 	"help.section.anim": "アニメーション",
-	"help.section.modes": "モード切り替え",
+	"help.tab.global": "共通",
 	"help.action.orbit": "オービット",
 	"help.action.pan": "パン",
 	"help.action.zoom": "ズーム",
@@ -91632,7 +91686,7 @@ var jaJson = {
 	"help.action.show-collision": "コリジョンを表示",
 	"help.action.play-pause": "再生 / 一時停止",
 	"help.action.toggle-controls": "操作の切り替え",
-	"help.action.toggle-help": "情報を切り替え",
+	"help.action.global-controls": "共通操作",
 	"help.action.exit-cancel": "終了 / キャンセル",
 	"help.action.release-mouse": "マウスを解放",
 	"help.action.exit-walk": "ウォークを終了",
@@ -91655,6 +91709,7 @@ var jaJson = {
 	"xr-menu.exit-vr": "VRを終了",
 	"xr-menu.exit-ar": "ARを終了",
 	"xr-menu.ice-cream": "アイスクリームモード",
+	"xr-menu.grid": "床のグリッド",
 	"xr-hint.place": "ピンチして床かテーブルを指し、離す",
 	"xr-hint.place-controller": "トリガーを押したまま床かテーブルを指し、離す",
 	"xr-hint.place-screen": "床かテーブルをタッチして配置、2本指で拡大縮小と回転",
@@ -91685,7 +91740,7 @@ var koJson = {
 	"help.section.fly": "플라이 모드",
 	"help.section.walk": "워크 모드",
 	"help.section.anim": "애니메이션",
-	"help.section.modes": "모드 전환",
+	"help.tab.global": "공통",
 	"help.action.orbit": "오빗",
 	"help.action.pan": "팬",
 	"help.action.zoom": "줌",
@@ -91708,7 +91763,7 @@ var koJson = {
 	"help.action.show-collision": "충돌 표시",
 	"help.action.play-pause": "재생 / 일시 정지",
 	"help.action.toggle-controls": "조작 전환",
-	"help.action.toggle-help": "정보 전환",
+	"help.action.global-controls": "공통 조작",
 	"help.action.exit-cancel": "나가기 / 취소",
 	"help.action.release-mouse": "마우스 해제",
 	"help.action.exit-walk": "워크 종료",
@@ -91731,6 +91786,7 @@ var koJson = {
 	"xr-menu.exit-vr": "VR 종료",
 	"xr-menu.exit-ar": "AR 종료",
 	"xr-menu.ice-cream": "아이스크림 모드",
+	"xr-menu.grid": "바닥 그리드",
 	"xr-hint.place": "집은 채로 바닥이나 테이블을 가리키고 놓기",
 	"xr-hint.place-controller": "트리거를 누른 채 바닥이나 테이블을 가리키고 놓기",
 	"xr-hint.place-screen": "바닥이나 테이블을 터치해 배치, 두 손가락으로 크기 조절과 회전",
@@ -91761,7 +91817,7 @@ var ptBRJson = {
 	"help.section.fly": "Modo voo",
 	"help.section.walk": "Modo caminhar",
 	"help.section.anim": "Animação",
-	"help.section.modes": "Troca de modo",
+	"help.tab.global": "Geral",
 	"help.action.orbit": "Orbitar",
 	"help.action.pan": "Deslocar",
 	"help.action.zoom": "Zoom",
@@ -91784,7 +91840,7 @@ var ptBRJson = {
 	"help.action.show-collision": "Mostrar colisão",
 	"help.action.play-pause": "Reproduzir / Pausar",
 	"help.action.toggle-controls": "Alternar controles",
-	"help.action.toggle-help": "Alternar informações",
+	"help.action.global-controls": "Controles gerais",
 	"help.action.exit-cancel": "Sair / Cancelar",
 	"help.action.release-mouse": "Liberar mouse",
 	"help.action.exit-walk": "Sair da caminhada",
@@ -91807,6 +91863,7 @@ var ptBRJson = {
 	"xr-menu.exit-vr": "Sair da VR",
 	"xr-menu.exit-ar": "Sair da AR",
 	"xr-menu.ice-cream": "Modo sorvete",
+	"xr-menu.grid": "Grade do chão",
 	"xr-hint.place": "Faça pinça, aponte para o chão ou uma mesa e solte",
 	"xr-hint.place-controller": "Segure o gatilho, aponte para o chão ou uma mesa e solte",
 	"xr-hint.place-screen": "Toque no chão ou numa mesa para posicionar, dois dedos para redimensionar e girar",
@@ -91837,7 +91894,7 @@ var ruJson = {
 	"help.section.fly": "Режим полёта",
 	"help.section.walk": "Режим ходьбы",
 	"help.section.anim": "Анимация",
-	"help.section.modes": "Смена режимов",
+	"help.tab.global": "Общие",
 	"help.action.orbit": "Вращение",
 	"help.action.pan": "Панорама",
 	"help.action.zoom": "Масштаб",
@@ -91860,7 +91917,7 @@ var ruJson = {
 	"help.action.show-collision": "Показать коллизию",
 	"help.action.play-pause": "Воспроизведение / Пауза",
 	"help.action.toggle-controls": "Переключить управление",
-	"help.action.toggle-help": "Переключить информацию",
+	"help.action.global-controls": "Общее управление",
 	"help.action.exit-cancel": "Выход / Отмена",
 	"help.action.release-mouse": "Освободить мышь",
 	"help.action.exit-walk": "Выйти из ходьбы",
@@ -91883,6 +91940,7 @@ var ruJson = {
 	"xr-menu.exit-vr": "Выйти из VR",
 	"xr-menu.exit-ar": "Выйти из AR",
 	"xr-menu.ice-cream": "Режим мороженого",
+	"xr-menu.grid": "Сетка пола",
 	"xr-hint.place": "Сведите пальцы, укажите на пол или стол и отпустите",
 	"xr-hint.place-controller": "Удерживайте курок, укажите на пол или стол и отпустите",
 	"xr-hint.place-screen": "Коснитесь пола или стола, чтобы разместить; двумя пальцами — масштаб и поворот",
@@ -91913,7 +91971,7 @@ var zhCNJson = {
 	"help.section.fly": "飞行模式",
 	"help.section.walk": "行走模式",
 	"help.section.anim": "动画",
-	"help.section.modes": "模式切换",
+	"help.tab.global": "通用",
 	"help.action.orbit": "环绕",
 	"help.action.pan": "平移",
 	"help.action.zoom": "缩放",
@@ -91936,7 +91994,7 @@ var zhCNJson = {
 	"help.action.show-collision": "显示碰撞",
 	"help.action.play-pause": "播放 / 暂停",
 	"help.action.toggle-controls": "切换操作",
-	"help.action.toggle-help": "切换信息",
+	"help.action.global-controls": "通用控制",
 	"help.action.exit-cancel": "退出 / 取消",
 	"help.action.release-mouse": "释放鼠标",
 	"help.action.exit-walk": "退出行走",
@@ -91959,6 +92017,7 @@ var zhCNJson = {
 	"xr-menu.exit-vr": "退出 VR",
 	"xr-menu.exit-ar": "退出 AR",
 	"xr-menu.ice-cream": "冰淇淋模式",
+	"xr-menu.grid": "地面网格",
 	"xr-hint.place": "捏合并指向地面或桌面，然后松开",
 	"xr-hint.place-controller": "按住扳机并指向地面或桌面，然后松开",
 	"xr-hint.place-screen": "触摸地面或桌面放置，双指缩放和旋转",
@@ -95170,18 +95229,32 @@ fn main(
 const QUADS_PER_INSTANCE = 128;
 /** The raster's far clamp in normalised depth: just inside 1, which the compose reads as empty. */
 const FAR_CLIP_Z = 0.999999;
-// the raster's varyings, shared by both stages: the opacity sits in packedAlpha's low 8 bits
-// and the splat's seed, hashed once per vertex, in the high 24, so no splat id needs to reach
-// the fragment
+// the raster's per-splat varyings, shared by both stages: the colour, and for per-pixel
+// coverage the opacity in w and the splat's seed, hashed once per vertex, as a rotation in
+// [0, 1), so no splat id needs to reach the fragment. Interpolated, alike at every corner, rather
+// than flat: flat varyings cost Apple GPUs before the A17 / M3 about a fifth of the raster pass,
+// more than they save elsewhere (playcanvas/engine#10085; measured 2026-11-26: iPhone 13 Pro Max
+// per-pixel raster -17 to -19 %, Pixel 7 Pro frame up to +7 %, M4, RTX 4090 and Quest 3 within a
+// few percent)
 const varyingsWGSL = /* wgsl */ `
 varying @interpolate(linear) gaussianUV: vec2f;
-varying @interpolate(flat, either) packedColor: u32;
-varying @interpolate(flat, either) packedAlpha: u32;
+#ifdef SSE_COVERAGE_SPLAT
+    varying @interpolate(linear) splatColor: vec3f;
+#else
+    varying @interpolate(linear) splatColor: vec4f;
+    varying @interpolate(linear) splatSeed: f32;
+#endif
 #ifdef SSE_JITTER
     // variant jitter, as floats so the fragment converts nothing: x the stratum's base
     // threshold, y the entry's key for the jitter pattern, z the opacity
-    varying @interpolate(flat, either) jitterVary: vec4f;
+    varying @interpolate(linear) jitterVary: vec4f;
 #endif
+`;
+// the cache's colour word: 10 bits a channel and a 2-bit exponent
+const colorWGSL = /* wgsl */ `
+fn decodeColor(bits: u32) -> vec3f {
+    return vec3f(vec3u(bits, bits >> 10u, bits >> 20u) & vec3u(1023u)) * (f32(1u << (bits >> 30u)) / 1023.0);
+}
 `;
 // integer hash (Wellons' prospector mix)
 const hashWGSL = /* wgsl */ `
@@ -95239,6 +95312,7 @@ ${varyingsWGSL}
 uniform frameSeed: u32;
 ${hashWGSL}
 ${cacheAlphaWGSL}
+${colorWGSL}
 
 const discardPosition = vec4f(0.0, 0.0, 2.0, 1.0);
 
@@ -95345,16 +95419,20 @@ fn vertexMain(input: VertexInput) -> VertexOutput {
         );
     #endif
     output.gaussianUV = corner;
-    output.packedColor = splatCache[base + 4u];
+    #ifdef SSE_COVERAGE_SPLAT
+        output.splatColor = decodeColor(splatCache[base + 4u]);
+    #else
+        output.splatColor = vec4f(decodeColor(splatCache[base + 4u]), decodeCacheAlpha(word3 >> 16u));
+    #endif
     #ifdef SSE_JITTER
         // the stratum's base threshold for the fragment's test, and a per-entry key that rotates
         // its jitter pattern, so overlapping splats' jitters are independent
         let entryKey = hashU32(order ^ uniform.frameSeed);
         output.jitterVary = vec4f(strataIndex * uniform.jitterParams.z, f32(entryKey >> 8u) * (1.0 / 16777216.0), opacityS, 0.0);
-        output.packedAlpha = word3 >> 16u;
-    #else
+    #endif
+    #ifndef SSE_COVERAGE_SPLAT
         let seed = hashU32(((splatCache[base + 5u] + 1u) * 26699u) ^ uniform.frameSeed);
-        output.packedAlpha = ((word3 >> 16u) & 0xffu) | (seed & 0xffffff00u);
+        output.splatSeed = f32(seed >> 8u) * (1.0 / 16777216.0);
     #endif
     return output;
 }
@@ -95369,6 +95447,7 @@ uniform sseAlphaClip: f32;
 #endif
 
 ${cacheAlphaWGSL}
+${colorWGSL}
 
 @fragment
 fn fragmentMain(input: FragmentInput) -> FragmentOutput {
@@ -95388,13 +95467,12 @@ fn fragmentMain(input: FragmentInput) -> FragmentOutput {
             }
         #endif
         // the square is the kept coverage, so every fragment is kept
-        let bits = packedColor;
     #else
         let radius = dot(gaussianUV, gaussianUV);
         if (radius > 1.0) {
             discard;
         }
-        let alpha = splatAlpha(radius, decodeCacheAlpha(packedAlpha));
+        let alpha = splatAlpha(radius, splatColor.w);
         if (alpha < uniform.sseAlphaClip) {
             discard;
         }
@@ -95403,14 +95481,13 @@ fn fragmentMain(input: FragmentInput) -> FragmentOutput {
         // splat's seed, float only, with no integer multiplies, which mobile gpus run at a
         // fraction of the float rate; the rotation changes every frame with the seed
         let ign = fract(52.9829189 * fract(dot(pcPosition.xy, vec2f(0.06711056, 0.00583715))));
-        let rnd = fract(ign + f32(packedAlpha >> 8u) * (1.0 / 16777216.0));
+        let rnd = fract(ign + splatSeed);
         if (rnd >= alpha) {
             discard;
         }
-        let bits = packedColor;
     #endif
 
-    let color = vec3f(vec3u(bits, bits >> 10u, bits >> 20u) & vec3u(1023u)) * (f32(1u << (bits >> 30u)) / 1023.0);
+    let color = splatColor.rgb;
     // opaque coverage: the compose reads alpha 1 as "a sample landed here"
     output.color = vec4f(color, 1.0);
     return output;
@@ -99156,7 +99233,7 @@ deepFreeze({
 });
 /** Size limits for annotations. Intentionally tight for now. */
 deepFreeze({
-    maxCount: 25,
+    maxCount: 50,
     titleMax: 60,
     textMax: 280
 });
@@ -99267,7 +99344,7 @@ const importSettings = (settings) => {
     return result;
 };
 
-var version = "1.43.2";
+var version = "1.44.0";
 
 class Tooltip {
     register;
@@ -100145,10 +100222,6 @@ const describe = (state, localize) => {
                 ];
                 break;
         }
-        // not while the mouse is captured, where the ui closes the info box as soon as it opens
-        if (!gaming) {
-            rows.push(null, ['toggle-controls', key('H')], ['toggle-help', key('Shift'), key('H')]);
-        }
     }
     else {
         switch (cameraMode) {
@@ -100200,6 +100273,23 @@ const describe = (state, localize) => {
         rows
     };
 };
+// the global keyboard shortcuts, that work in every camera mode, listing only what this scene
+// offers, as the toolbar does: walk needs collision, play needs an animation
+const describeGlobal = (state, localize) => {
+    const rows = [
+        ['orbit-mode', key('1')],
+        ['fly-mode', key('2')]
+    ];
+    if (state.walkAllowed)
+        rows.push(['toggle-walk', key('3')]);
+    rows.push(['toggle-gaming', key('G')]);
+    if (state.hasCollisionOverlay)
+        rows.push(['show-collision', key('V')]);
+    if (state.hasAnimation)
+        rows.push(['play-pause', key(localize('help.key.space'))]);
+    rows.push(['exit-cancel', key(localize('help.key.esc'))], null, ['toggle-controls', key('H')], ['global-controls', key('Shift'), key('H')]);
+    return rows;
+};
 const renderToken = (token) => {
     const span = (className, text) => {
         const element = document.createElement('span');
@@ -100234,21 +100324,45 @@ const renderToken = (token) => {
 };
 /**
  * Fills the controls panel with the current camera mode and its controls, following the camera
- * mode, input mode and gaming controls (mouse capture on desktop). Opening and closing belong to
+ * mode, input mode and gaming controls (mouse capture on desktop), or with the global keyboard
+ * shortcuts that work in every mode. On desktop a switch in the header, or Shift+H, changes between
+ * the two; touch has only the camera page, under a plain title. Opening and closing belong to
  * ui.ts, which toggles it from the toolbar like the settings and info panels.
  */
 const initControlsHint = (viewer, root, localize) => {
     const { state, events } = viewer;
-    const icon = root.querySelector('.sse-controlsHintIcon > use');
+    const iconElement = root.querySelector('.sse-controlsHintIcon');
+    const icon = iconElement.querySelector('use');
     const title = root.querySelector('.sse-controlsHintTitle');
+    const tabs = root.querySelector('.sse-controlsHintTabs');
+    const cameraTab = root.querySelector('.sse-controlsHintCameraTab');
+    const cameraTabIcon = cameraTab.querySelector('use');
+    const cameraTabLabel = cameraTab.querySelector('.sse-controlsHintCameraLabel');
+    const globalTab = root.querySelector('.sse-controlsHintGlobalTab');
     const subtitle = root.querySelector('.sse-controlsHintSubtitle');
     const rowsElement = root.querySelector('.sse-controlsHintRows');
     let rendered = '';
-    const render = (hint) => {
-        icon.setAttribute('href', hint.icon);
-        title.textContent = hint.title;
-        subtitle.textContent = hint.subtitle;
-        rowsElement.replaceChildren(...hint.rows.map((row) => {
+    let page = 'camera';
+    // the page on show: a touch device has no keyboard to list
+    const shownPage = () => (state.inputMode === 'desktop' ? page : 'camera');
+    // the header names the camera mode on either page: the plain title on touch, the camera side of
+    // the switch on desktop
+    const render = (camera, rows, shown) => {
+        const desktop = state.inputMode === 'desktop';
+        icon.setAttribute('href', camera.icon);
+        cameraTabIcon.setAttribute('href', camera.icon);
+        title.textContent = camera.title;
+        cameraTabLabel.textContent = camera.title;
+        iconElement.classList.toggle('sse-hidden', desktop);
+        title.classList.toggle('sse-hidden', desktop);
+        tabs.classList.toggle('sse-hidden', !desktop);
+        cameraTab.classList.toggle('sse-active', shown === 'camera');
+        globalTab.classList.toggle('sse-active', shown === 'global');
+        // slides the highlight across
+        tabs.classList.toggle('sse-global', shown === 'global');
+        // on both pages, so the footer keeps its height as the pages switch
+        subtitle.textContent = camera.subtitle;
+        rowsElement.replaceChildren(...rows.map((row) => {
             const element = document.createElement('div');
             if (!row) {
                 element.className = 'sse-divider';
@@ -100266,24 +100380,55 @@ const initControlsHint = (viewer, root, localize) => {
             return element;
         }));
     };
-    // re-render when the page changes; a state change that leaves it as it was (G in orbit)
+    // re-render when what is shown changes; a state change that leaves it as it was (G in orbit)
     // renders nothing
     const update = () => {
-        const signature = `${state.cameraMode}:${state.inputMode}:${isGaming(state)}`;
+        const shown = shownPage();
+        const signature = [
+            shown,
+            state.cameraMode,
+            state.inputMode,
+            isGaming(state),
+            state.walkAllowed,
+            state.hasCollisionOverlay,
+            state.hasAnimation
+        ].join(':');
         if (signature !== rendered) {
             rendered = signature;
-            render(describe(state, localize));
+            const camera = describe(state, localize);
+            render(camera, shown === 'global' ? describeGlobal(state, localize) : camera.rows, shown);
         }
     };
+    const setPage = (next) => {
+        page = next;
+        update();
+    };
+    // released with the elements
+    cameraTab.addEventListener('click', () => setPage('camera'));
+    globalTab.addEventListener('click', () => setPage('global'));
+    // the ui forwards the wheel to the camera; while the rows overflow a short viewer, they keep
+    // it so it scrolls them
+    rowsElement.addEventListener('wheel', (event) => {
+        if (rowsElement.scrollHeight > rowsElement.clientHeight)
+            event.stopPropagation();
+    });
     const subscriptions = [
         events.on('cameraMode:changed', update),
         events.on('inputMode:changed', update),
-        events.on('gamingControls:changed', update)
+        events.on('gamingControls:changed', update),
+        events.on('walkAllowed:changed', update),
+        events.on('hasCollisionOverlay:changed', update),
+        events.on('hasAnimation:changed', update)
     ];
     update();
-    return () => {
-        for (const subscription of subscriptions)
-            subscription.off();
+    return {
+        /** The page on show. */
+        page: shownPage,
+        setPage,
+        destroy: () => {
+            for (const subscription of subscriptions)
+                subscription.off();
+        }
     };
 };
 
@@ -102783,6 +102928,18 @@ class TeleportTarget {
     }
 }
 
+/**
+ * Whether an input source is a bare tracked hand. Some runtimes (SteamVR) also give a controller a
+ * hand, posed from its finger sensors; it keeps its buttons and thumbsticks, so it stays a
+ * controller. A bare hand has a generic-hand profile, or a gamepad with no axes, as the engine's
+ * XR scripts tell them apart.
+ *
+ * @param source - The input source.
+ * @returns True for a bare hand.
+ */
+const isHand = (source) => !!source.hand &&
+    (!source.gamepad?.axes.length || source.profiles.some((profile) => profile.startsWith('generic-hand')));
+
 // The menu's rows, a column centred on its anchor (meters, at real size), each ROW_HEIGHT tall and
 // drawn at PIXELS per meter: a hand's length across, read from about 40 cm
 const ROW_WIDTH = 0.12;
@@ -103015,7 +103172,7 @@ class XrPalmMenu {
      * @returns Whether it points at the open menu.
      */
     pointsAt(source) {
-        return this.open && !source.hand && !!this.pointedAt(source);
+        return this.open && !isHand(source) && !!this.pointedAt(source);
     }
     /**
      * Takes a select that starts on a row of the open menu, pressing it. A hand's select is left
@@ -103025,7 +103182,7 @@ class XrPalmMenu {
      * @returns True when the menu took the select.
      */
     select(source) {
-        if (!this.open || source.hand)
+        if (!this.open || isHand(source))
             return false;
         const quad = this.pointedAt(source);
         if (!quad)
@@ -103228,7 +103385,7 @@ class XrPalmMenu {
     // the left hand or controller when it is in use, else the other: a hand that has lost tracking
     // stays an input source, and would keep the menu closed on the other
     preferred() {
-        const usable = this.app.xr.input.inputSources.filter((source) => source.handedness !== 'none' && (!source.hand || source.hand.tracking));
+        const usable = this.app.xr.input.inputSources.filter((source) => source.handedness !== 'none' && (!isHand(source) || source.hand.tracking));
         return usable.find((source) => source.handedness === 'left') ?? usable[0] ?? null;
     }
     // opens the menu on an open palm facing the eyes, or on a controller's toggle button
@@ -103241,7 +103398,7 @@ class XrPalmMenu {
         }
         if (!source)
             return;
-        if (source.hand) {
+        if (isHand(source)) {
             this.setOpen(this.palmFacing(source));
             return;
         }
@@ -103288,7 +103445,7 @@ class XrPalmMenu {
     anchorPose(source) {
         const scale = this.scale;
         const hand = source.hand;
-        if (hand) {
+        if (isHand(source)) {
             const knuckle = hand.getJointById('middle-finger-metacarpal');
             const proximal = hand.getJointById('middle-finger-phalanx-proximal');
             if (!knuckle || !proximal || !this.palmNormal(source))
@@ -103326,7 +103483,7 @@ class XrPalmMenu {
     }
     // whether a source's ray points at the menu: a controller's
     pointing(source) {
-        return source.targetRayMode === 'tracked-pointer' && !source.hand;
+        return source.targetRayMode === 'tracked-pointer' && !isHand(source);
     }
     // controllers' rays, and the other hand's fingertip, highlight the row they are on; the
     // fingertip presses it
@@ -103343,7 +103500,7 @@ class XrPalmMenu {
                     side = this.sideOf(quad);
                 }
             }
-            if (!hovered && this.anchor?.hand) {
+            if (!hovered && this.anchor && isHand(this.anchor)) {
                 const poked = this.poke(this.anchor);
                 if (poked) {
                     hovered = poked;
@@ -103368,7 +103525,7 @@ class XrPalmMenu {
     }
     // the row the other hand's index fingertip is on, pressing it once it reaches it
     poke(anchor) {
-        const poking = this.app.xr.input.inputSources.find((source) => source !== anchor && source.hand?.tracking);
+        const poking = this.app.xr.input.inputSources.find((source) => source !== anchor && isHand(source) && source.hand.tracking);
         const tip = poking?.hand.getJointById('index-finger-tip');
         if (!poking || !tip) {
             this.pokeReady = true;
@@ -104331,7 +104488,7 @@ class XrArPlacement {
     placingInput() {
         if (this.pointers.size === 0)
             return 'screen';
-        return [...this.pointers.keys()].some((source) => !source.hand) ? 'controller' : 'hand';
+        return [...this.pointers.keys()].some((source) => !isHand(source)) ? 'controller' : 'hand';
     }
     // low in the middle of the screen, a share of its width across: a point of the view's
     // projection at HINT_SCREEN_AHEAD, square to the camera
@@ -104384,6 +104541,78 @@ class XrArPlacement {
         uploadQuad(this.hint);
     }
 }
+
+const controllerHand = (source) => !!source.hand && !isHand(source);
+// Updates a controller with a hand as the controller it is: its hand's joints, then, with the hand
+// set aside, the grip pose and target ray the engine gives a device. The hand's squeeze test reads
+// back the grip button's squeeze, so it neither starts nor ends one
+const patchSource = (source) => {
+    if (!controllerHand(source))
+        return;
+    const internals = source;
+    const hand = internals._hand;
+    const update = internals.update;
+    hand._fingerIsClosed = () => internals._squeezing;
+    internals.update = (frame) => {
+        hand.update(frame);
+        internals._hand = null;
+        try {
+            update.call(internals, frame);
+        }
+        finally {
+            internals._hand = hand;
+        }
+    };
+};
+// Runs a callback with the hands of the controllers among `sources` set aside, so engine code that
+// would take them for bare hands sees the devices
+const withoutControllerHands = (sources, callback) => {
+    const setAside = [];
+    for (const source of sources) {
+        if (!controllerHand(source))
+            continue;
+        const internals = source;
+        setAside.push([internals, internals._hand]);
+        internals._hand = null;
+    }
+    try {
+        return callback();
+    }
+    finally {
+        for (const [internals, hand] of setAside)
+            internals._hand = hand;
+    }
+};
+/**
+ * Runs a callback with a controller's hand set aside, so engine code that would take the
+ * controller for a bare hand (XrNavigation's palm test for the system menu) sees the device.
+ *
+ * @param source - The input source.
+ * @param callback - The callback.
+ * @returns The callback's result.
+ */
+const withoutControllerHand = (source, callback) => withoutControllerHands([source], callback);
+/**
+ * Patches the controllers with a hand as the session adds them, and runs XrControllers' update
+ * with their hands set aside, so it shows and places their models as it does a device's: at the
+ * grip, hidden only while the session is, rather than posing joints the model does not have and
+ * hiding it whenever the hand loses tracking.
+ *
+ * @param app - The application.
+ * @param controllers - The XrControllers script.
+ * @returns A handle that removes the patch.
+ */
+const patchControllerHands = (app, controllers) => {
+    const added = app.xr.input.on('add', patchSource);
+    const update = controllers.update;
+    controllers.update = (dt) => withoutControllerHands(app.xr.input.inputSources, () => update.call(controllers, dt));
+    return {
+        off() {
+            added.off();
+            controllers.update = update;
+        }
+    };
+};
 
 /**
  * Clears each eye's depth texture of a WebGPU XR session to the far plane every frame, ahead of the
@@ -104457,8 +104686,8 @@ const HEIGHT_DEAD_ZONE = 0.05;
 const SPREAD_DEAD_ZONE$1 = 0.15;
 const MIN_HEIGHT = 0.1;
 // how small and large the scene can look, which the user's scale is the inverse of
-const MIN_SCENE_SCALE = 0.25;
-const MAX_SCENE_SCALE = 4;
+const MIN_SCENE_SCALE = 0.1;
+const MAX_SCENE_SCALE = 10;
 const left$1 = new Vec3();
 const right$4 = new Vec3();
 const mid$1 = new Vec3();
@@ -105278,15 +105507,15 @@ const overshoot = (x) => {
     return 1 + (c + 1) * y * y * y + c * y * y;
 };
 // a side's tracked hand, or else its controller
-const sourceOf = (sources, handedness) => sources.find((source) => source.hand && source.handedness === handedness) ??
-    sources.find((source) => !source.hand && source.grip && source.handedness === handedness) ??
+const sourceOf = (sources, handedness) => sources.find((source) => isHand(source) && source.handedness === handedness) ??
+    sources.find((source) => !isHand(source) && source.grip && source.handedness === handedness) ??
     null;
 // where a right hand or controller is for the cover test, the resize and the turn: the hand's
 // COVER_JOINT, or the controller's grip; null where a hand is not tracked
 const pointOf = (source) => {
     if (!source)
         return null;
-    if (!source.hand)
+    if (!isHand(source))
         return source.getPosition();
     return source.hand.tracking ? (source.hand.getJointById(COVER_JOINT)?.getPosition() ?? null) : null;
 };
@@ -105495,7 +105724,7 @@ class XrIceCream {
         const sources = xr.input.inputSources;
         const left = sourceOf(sources, 'left');
         const tracked = !!left &&
-            (left.hand
+            (isHand(left)
                 ? left.hand.tracking && measureFist(left.hand, this.handPosition, this.handRotation)
                 : measureGrip(left, this.handPosition, this.handRotation, this.userScale()));
         if (tracked) {
@@ -105511,7 +105740,7 @@ class XrIceCream {
         // a hand out of sight, or covered, is neither open nor closed: losing it counts by LOST_TIME
         if (tracked && left && !covered) {
             const wasFist = this.openFor < FLICKER_TIME;
-            const closed = left.squeezing || (wasFist && !!left.hand && foldedFingers(left.hand) >= HELD_FINGERS);
+            const closed = left.squeezing || (wasFist && isHand(left) && foldedFingers(left.hand) >= HELD_FINGERS);
             this.openFor = closed ? 0 : this.openFor + dt;
         }
         const fist = this.openFor < FLICKER_TIME;
@@ -105709,8 +105938,8 @@ const DIORAMA_REACH = 0.6;
 // Changes in the hands' separation within SPREAD_DEAD_ZONE of the grab's do not scale (as the
 // two-hand grab's elsewhere), and the object stays from MIN_SCALE to MAX_SCALE of its placed size
 const SPREAD_DEAD_ZONE = 0.15;
-const MIN_SCALE = 0.25;
-const MAX_SCALE = 4;
+const MIN_SCALE = 0.1;
+const MAX_SCALE = 10;
 // below these the hands' separation, and its length across the floor, give no spread or heading
 const EPS_SEPARATION = 1e-3;
 const EPS_XZ = 1e-4;
@@ -106421,6 +106650,26 @@ const CAPSULE_HOVER = 0.2;
 const FLOOR_SETTLE = 500;
 // how often, at most, a lost XR projection layer is made again (see layerLost)
 const LAYER_RETRY_MS = 1000;
+// Whether the grid around the user's feet shows (XrGroundDisc), a switch in the menu kept under this
+// origin-wide key: on until the user turns it off
+const GRID_KEY = 'xrGrid';
+const readGrid = () => {
+    try {
+        return localStorage.getItem(GRID_KEY) !== 'false';
+    }
+    catch {
+        // Embedded documents can be denied storage.
+        return true;
+    }
+};
+const writeGrid = (show) => {
+    try {
+        localStorage.setItem(GRID_KEY, String(show));
+    }
+    catch {
+        // Storage may be blocked or full; the choice still holds for this viewer.
+    }
+};
 // the device tests live with the quality decisions they drive (quality.ts); re-exported below
 // for the ui
 // The viewer reconfigures the camera (clear color, post effects) when state.xrMode changes
@@ -106516,6 +106765,8 @@ const initXr = (global) => {
     parent.addComponent('script');
     // its models by input source (the script's own typing is Script)
     const controllers = parent.script.create(XrControllers);
+    // TEMPORARY: controllers that report a hand (SteamVR), as playcanvas/engine#10053 handles them
+    const controllerHandPatch = patchControllerHands(app, controllers);
     // the members of the navigation the viewer uses (the script's own typing is Script)
     const navigation = parent.script.create(XrNavigation);
     replaceTeleportArc(navigation);
@@ -106541,7 +106792,7 @@ const initXr = (global) => {
     const handStyle = new XrHandStyle();
     const modelAdded = app.on('xr:controller:add', (source, entity) => {
         scaleModel(entity);
-        if (source.hand) {
+        if (isHand(source)) {
             handStyle.apply(entity);
             if (xr.type === 'immersive-ar')
                 entity.enabled = false;
@@ -106670,6 +106921,7 @@ const initXr = (global) => {
     let arPlacement = null;
     let grabMove = null;
     let groundDisc = null;
+    let showGrid = readGrid();
     let objectShadow = null;
     // whether the session's splat is the user's to handle, which the session's type decides
     let holding = false;
@@ -106759,7 +107011,7 @@ const initXr = (global) => {
         navigation.enableTeleport = !holding;
         placeAtStart();
         if (groundDisc)
-            groundDisc.visible = !holding;
+            groundDisc.visible = !holding && showGrid;
         // without collision, the start stands on the splats' floor in front of the user, picked once
         // the session's first frames have posed the eyes and settled the scene (between frames, as
         // the picker needs)
@@ -107002,6 +107254,18 @@ const initXr = (global) => {
                 state.iceCream = !state.iceCream;
             }
         },
+        {
+            // only where the grid is: a VR scene without collision
+            label: () => localize('xr-menu.grid'),
+            checked: () => showGrid,
+            visible: () => !!groundDisc && !holding,
+            action: () => {
+                showGrid = !showGrid;
+                writeGrid(showGrid);
+                if (groundDisc)
+                    groundDisc.visible = showGrid;
+            }
+        },
         ...(config.debug ? [{ label: () => 'Debug  ›', submenu: debugItems }] : []),
         {
             label: () => localize(xr.type === 'immersive-ar' ? 'xr-menu.exit-ar' : 'xr-menu.exit-vr'),
@@ -107014,7 +107278,7 @@ const initXr = (global) => {
     ]);
     // and, while the splat is held, takes the rest: the world to teleport in is in the hand
     const isSystemSelect = navigation._isSystemSelect.bind(navigation);
-    navigation._isSystemSelect = (source) => isSystemSelect(source) || menu.select(source) || !!iceCream?.holding;
+    navigation._isSystemSelect = (source) => withoutControllerHand(source, () => isSystemSelect(source)) || menu.select(source) || !!iceCream?.holding;
     const cancel = events.on('inputEvent', (event) => {
         if (event === 'cancel' && xr.active) {
             void end().catch(() => {
@@ -107078,6 +107342,7 @@ const initXr = (global) => {
             cancel.off();
             updating.off();
             modelAdded.off();
+            controllerHandPatch.off();
             handStyle.destroy();
             forgetReferenceSpace();
             menu.destroy();
@@ -107168,7 +107433,6 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
         'info',
         'infoPanel',
         'infoClose',
-        'infoShortcuts',
         'rendererName',
         'gpuName',
         'engineVersionLabel',
@@ -107199,11 +107463,7 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
         'loadingBar',
         'showCollisionRow',
         'showCollisionCheck',
-        'showCollisionShortcut',
-        'walkShortcut',
-        'playShortcut',
         'tooltip',
-        'viewerBranding',
         'appVersionLabel'
     ].reduce((acc, name) => {
         acc[name] = root.querySelector(`.sse-${name}`);
@@ -107214,9 +107474,12 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     dom.engineVersionLabel.textContent = version$1;
     dom.rendererName.textContent = global.renderer === 'webgpu' ? 'WebGPU' : 'WebGL 2';
     dom.gpuName.textContent = getGpuName(global.app.graphicsDevice);
-    // Remove focus from buttons after click so keyboard input isn't captured by the UI
+    // Remove focus from buttons after click so keyboard input isn't captured by the UI. Only
+    // focus inside the viewer: a host's onInfo may have just moved it to its own panel
     dom.ui.addEventListener('click', () => {
-        document.activeElement?.blur();
+        const active = document.activeElement;
+        if (active && root.contains(active))
+            active.blur();
     });
     // Forward wheel events from UI overlays to the canvas so the camera zooms
     // instead of the page scrolling (e.g. annotation nav, tooltips), and from the
@@ -107245,10 +107508,11 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     const updateLoadingProgress = (progress) => {
         dom.loadingText.textContent = `${progress}%`;
         if (progress < 100) {
-            dom.loadingBar.style.backgroundImage = `linear-gradient(90deg, #F60 0%, #F60 ${progress}%, white ${progress}%, white 100%)`;
+            dom.loadingBar.style.backgroundImage = `linear-gradient(90deg, var(--sse-accent) 0%, var(--sse-accent) ${progress}%, var(--sse-loading-track) ${progress}%, var(--sse-loading-track) 100%)`;
         }
         else {
-            dom.loadingBar.style.backgroundImage = 'linear-gradient(90deg, #F60 0%, #F60 100%)';
+            dom.loadingBar.style.backgroundImage =
+                'linear-gradient(90deg, var(--sse-accent) 0%, var(--sse-accent) 100%)';
         }
     };
     on('progress:changed', updateLoadingProgress);
@@ -107323,36 +107587,55 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     on('gamingControls:changed', updateGamingControls);
     updateGamingControls();
     // The settings, controls and info buttons are toggles: each shows active while its panel is
-    // open. Every open and close goes through these so the two cannot disagree.
+    // open. Every open and close goes through these so the two cannot disagree. A host's onInfo
+    // replaces the info panel, so then the info button is a plain button; onInfo false removes it.
     const isVisible = (panel) => !panel.classList.contains('sse-hidden');
-    // The controls panel and the settings panel share the space above the toolbar. The controls
-    // panel's open state is the user's choice and persists: it stays open while the scene is used,
-    // and shows once the scene has loaded. Settings is a quick look, so while it is open it only
-    // stands in for the controls panel, which comes back when it closes.
+    // The controls panel and the settings panel share the space above the toolbar, and the last
+    // one opened takes it: opening either closes the other, and closing it leaves the space empty.
+    // The controls panel's open state persists as the user's own choice, from its button, its close
+    // button and H, and it shows once the scene has loaded. Settings closing it is not such a
+    // choice, so that is not persisted, and after a reload the panel shows again as before.
     let controlsOpen = readOpen();
     const applyControls = () => {
-        const visible = controlsOpen && state.loaded && !isVisible(dom.settingsPanel);
+        const visible = controlsOpen && state.loaded;
         dom.controlsHint.classList.toggle('sse-hidden', !visible);
         dom.controlsButton.classList.toggle('sse-active', visible);
     };
     const showSettings = (visible) => {
         dom.settingsPanel.classList.toggle('sse-hidden', !visible);
         dom.settings.classList.toggle('sse-active', visible);
+        if (visible)
+            controlsOpen = false;
         applyControls();
     };
+    // the panel fills itself: the current camera mode's controls, or the global keyboard shortcuts
+    const controlsHint = initControlsHint(viewer, root, localize);
+    disposers.push(controlsHint.destroy);
     // the toolbar button toggles what it shows, so opening the panel from under settings
-    // closes settings rather than leaving the panel open and unseen
-    const showControls = (open) => {
+    // closes settings rather than leaving the panel open and unseen. It opens on the camera page
+    // unless Shift+H asked for the global page
+    const showControls = (open, page = 'camera') => {
         controlsOpen = open;
         writeOpen(open);
-        if (open)
+        if (open) {
+            controlsHint.setPage(page);
             showSettings(false);
+        }
         applyControls();
     };
     on('loaded:changed', applyControls);
     applyControls();
     // clicks rather than input events, so they restart the fade timer themselves
     const toggleControls = () => showControls(!isVisible(dom.controlsHint));
+    // Shift+H: the global page, opening the panel on it when closed, and back again when open
+    const toggleGlobal = () => {
+        if (!isVisible(dom.controlsHint)) {
+            showControls(true, 'global');
+        }
+        else {
+            controlsHint.setPage(controlsHint.page() === 'global' ? 'camera' : 'global');
+        }
+    };
     dom.controlsButton.addEventListener('click', () => {
         toggleControls();
         showUI();
@@ -107362,19 +107645,19 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
         showUI();
     });
     const showInfo = (visible) => {
-        // the shortcuts are keyboard shortcuts, and list only what this scene offers, as the
-        // toolbar does: walk needs collision, play needs an animation
-        dom.infoShortcuts.classList.toggle('sse-hidden', state.inputMode !== 'desktop');
-        dom.walkShortcut.classList.toggle('sse-hidden', !state.walkAllowed);
-        dom.playShortcut.classList.toggle('sse-hidden', !state.hasAnimation);
         dom.infoPanel.classList.toggle('sse-hidden', !visible);
         dom.info.classList.toggle('sse-active', visible);
     };
-    // Info panel
-    const toggleHelp = () => showInfo(!isVisible(dom.infoPanel));
     // these close a panel without an input event, so they restart the fade timer themselves
+    const { onInfo } = global.config;
+    dom.info.classList.toggle('sse-hidden', onInfo === false);
     dom.info.addEventListener('click', () => {
-        toggleHelp();
+        if (onInfo) {
+            onInfo();
+        }
+        else {
+            showInfo(!isVisible(dom.infoPanel));
+        }
         showUI();
     });
     // the panel covers the viewer, so this is also how a second click on the button closes it
@@ -107388,7 +107671,7 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     });
     on('inputEvent', (event) => {
         if (event === 'toggleHelp') {
-            toggleHelp();
+            toggleGlobal();
         }
         else if (event === 'toggleControls') {
             toggleControls();
@@ -107532,7 +107815,6 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     on('selectedAnnotation:changed', showUI);
     disposers.push(initPlayback(viewer, root, showUI));
     disposers.push(initCameraControls(viewer, root));
-    disposers.push(initControlsHint(viewer, root, localize));
     disposers.push(initFullscreenControls(viewer, root));
     disposers.push(initXrControls(viewer, root));
     if (visionPro) {
@@ -107541,11 +107823,10 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     if (global.config.vr) {
         disposers.push(initVrPrompt(viewer, root, localize));
     }
-    // Collision overlay: a settings row and the matching info-panel shortcut, shown only when
-    // the scene ships an overlay
+    // Collision overlay: a settings row, shown only when the scene ships an overlay (the
+    // controls panel's global page follows it too)
     on('hasCollisionOverlay:changed', (value) => {
         dom.showCollisionRow.classList.toggle('sse-hidden', !value);
-        dom.showCollisionShortcut.classList.toggle('sse-hidden', !value);
     });
     dom.showCollisionRow.addEventListener('click', () => {
         state.collisionOverlayEnabled = !state.collisionOverlayEnabled;
@@ -107581,23 +107862,6 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     tooltip.register(dom.vrMode, localize('tooltip.enter-vr'), 'top');
     tooltip.register(dom.enterFullscreen, localize('tooltip.fullscreen'), 'top');
     tooltip.register(dom.exitFullscreen, localize('tooltip.fullscreen'), 'top');
-    const isThirdPartyEmbedded = () => {
-        try {
-            return window.location.hostname !== window.parent.location.hostname;
-        }
-        catch (_e) {
-            // cross-origin iframe — parent location is inaccessible
-            return true;
-        }
-    };
-    if (window.parent !== window && isThirdPartyEmbedded()) {
-        const viewUrl = new URL(window.location.href);
-        if (viewUrl.pathname === '/s') {
-            viewUrl.pathname = '/view';
-        }
-        dom.viewerBranding.href = viewUrl.toString();
-        dom.viewerBranding.classList.remove('sse-hidden');
-    }
     return () => {
         for (const dispose of disposers) {
             dispose();
@@ -107605,7 +107869,7 @@ const initUI = (global, viewer, getPicker, getCameraProgress) => {
     };
 };
 
-var uiHtml = "\n<canvas></canvas>\n\n<div class=\"sse-sceneLayer\"></div>\n\n<div class=\"sse-ui\">\n    <div class=\"sse-poster\"></div>\n\n    \n    <a class=\"sse-viewerBranding sse-hidden\" target=\"_blank\" rel=\"noopener noreferrer\">\n        <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"64 64 384 384\" role=\"img\" aria-label=\"SuperSplat\">\n            <path\n                fill=\"#F26722\"\n                d=\"M129.83,217c9.75,0,17.64-7.9,17.64-17.64s-7.9-17.64-17.64-17.64-17.64,7.9-17.64,17.64,7.9,17.64,17.64,17.64Z\"\n            />\n            <path\n                fill=\"#F26722\"\n                d=\"M388.74,253.94c-12.46,0-22.57,10.11-22.57,22.57s10.11,22.57,22.57,22.57,22.57-10.11,22.57-22.57-10.11-22.57-22.57-22.57h0Z\"\n            />\n            <path\n                fill=\"#F26722\"\n                d=\"M345.26,161.1h.02c.37-.05.65-.22.97-.33,16.78-2.32,29.75-16.57,29.75-33.99,0-19.04-15.43-34.46-34.46-34.46s-34.46,15.43-34.46,34.46c0,4.29.88,8.35,2.32,12.14.04.12-.01.25.04.38,10.55,29.18-22.33,23.62-39.07,20.74-.49-.09-.88-.07-1.32-.11-4.27-.56-8.59-.97-13.03-.97-53.93,0-97.64,43.71-97.64,97.64,0,9.84,1.48,19.32,4.2,28.28.04.1,0,.17.05.27,8.97,30.15-14.83,25.49-25.52,25.69-1.04-.13-2.09-.32-3.18-.32-13.51,0-24.45,10.94-24.45,24.45s10.94,24.45,24.45,24.45c11.69,0,21.44-8.22,23.85-19.19h.02c6.31-26.57,25.9-18.02,31.15-12.67.2.2.4.26.59.42,17.44,16.25,40.75,26.26,66.47,26.26.67,0,1.34-.09,2.01-.1.66.01,1.31.04,2.04.04,9.7-.04,17.82,10.91,4.94,29.68h.13c-4.42,6.01-7.1,13.36-7.1,21.41,0,20.09,16.29,36.39,36.39,36.39s36.39-16.29,36.39-36.39c0-15.4-9.61-28.49-23.12-33.81-.32-.15-.61-.29-.98-.45-12.28-4.94-25.43-17.69-6.89-27.1l-.04-.1c31.93-16.06,53.88-49.02,53.88-87.2,0-21.15-6.8-40.68-18.23-56.66-.13-.23-.23-.47-.44-.74-23.15-31.67-2.37-36.07,10.3-38.09h-.01Z\"\n            />\n            <path\n                fill=\"#fff\"\n                d=\"M230.79,284.71c0,7.95-6.44,14.38-14.38,14.38s-14.38-6.44-14.38-14.38v-22.95c0-7.95,6.44-14.38,14.38-14.38s14.38,6.44,14.38,14.38v22.95Z\"\n            />\n            <path\n                fill=\"#fff\"\n                d=\"M309.78,284.71c0,7.95-6.44,14.38-14.38,14.38s-14.38-6.44-14.38-14.38v-22.95c0-7.95,6.44-14.38,14.38-14.38s14.38,6.44,14.38,14.38v22.95Z\"\n            />\n        </svg>\n        <span>SuperSplat</span>\n    </a>\n\n    \n    <div class=\"sse-loadingWrap\">\n        <div class=\"sse-loadingText\"></div>\n        <div class=\"sse-loadingBar\"></div>\n    </div>\n\n    <div class=\"sse-controlsWrap sse-hidden\">\n        \n        <div class=\"sse-timelineContainer sse-hidden\">\n            <div class=\"sse-line\"></div>\n            <div class=\"sse-handle\"></div>\n            <div class=\"sse-time sse-hidden\">0:00</div>\n        </div>\n\n        \n        <div class=\"sse-buttonsContainer\">\n            <div class=\"sse-buttonGroup\">\n                <button class=\"sse-play sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#playIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#playIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-pause sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24px\" height=\"24px\">\n                        <g class=\"sse-stroke\"><use href=\"#pauseIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#pauseIcon\" /></g>\n                    </svg>\n                </button>\n            </div>\n\n            <div class=\"sse-spacer\"></div>\n\n            <div class=\"sse-buttonGroup\">\n                <button class=\"sse-orbitCamera sse-controlButton sse-toggle sse-left\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#orbitIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#orbitIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-flyCamera sse-controlButton sse-toggle sse-right\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#flyIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#flyIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-fpsCamera sse-controlButton sse-toggle sse-right sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#walkIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#walkIcon\" /></g>\n                    </svg>\n                </button>\n            </div>\n\n            <div class=\"sse-buttonGroup\">\n                \n                <button class=\"sse-settings sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#settingsIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#settingsIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-controlsButton sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#keyboardIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#keyboardIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-info sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#infoIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#infoIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-arMode sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#arIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#arIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-vrMode sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#vrIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#vrIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-enterFullscreen sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#enterFullscreenIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#enterFullscreenIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-exitFullscreen sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#exitFullscreenIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#exitFullscreenIcon\" /></g>\n                    </svg>\n                </button>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-joystickBase sse-hidden\">\n        <div class=\"sse-joystick\"></div>\n    </div>\n\n    \n    <div class=\"sse-annotationNav sse-hidden\">\n        <button class=\"sse-annotationPrev\">\n            <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">\n                <g class=\"sse-stroke\"><use href=\"#chevronLeftIcon\" /></g>\n                <g class=\"sse-fill\"><use href=\"#chevronLeftIcon\" /></g>\n            </svg>\n        </button>\n        <div class=\"sse-annotationInfo\">\n            <span class=\"sse-annotationNavNumber\"></span>\n            <span class=\"sse-annotationNavTitle\"></span>\n        </div>\n        <button class=\"sse-annotationNext\">\n            <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">\n                <g class=\"sse-stroke\"><use href=\"#chevronRightIcon\" /></g>\n                <g class=\"sse-fill\"><use href=\"#chevronRightIcon\" /></g>\n            </svg>\n        </button>\n    </div>\n\n    \n    <div class=\"sse-controlsHint sse-hidden\">\n        <div class=\"sse-controlsHintHeader\">\n            <svg class=\"sse-controlsHintIcon\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\n                <use href=\"#orbitIcon\" />\n            </svg>\n            <div class=\"sse-controlsHintTitles\">\n                <span class=\"sse-controlsHintTitle\"></span>\n                <span class=\"sse-controlsHintSubtitle\"></span>\n            </div>\n            <button class=\"sse-controlsHintClose sse-panelButton\">\n                <svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"#closeIcon\" /></svg>\n            </button>\n        </div>\n        <div class=\"sse-controlsHintRows\"></div>\n    </div>\n\n    \n    <div class=\"sse-settingsPanel sse-hidden\">\n        \n        <div class=\"sse-settingsGroup\">\n            <div class=\"sse-annotationsRow sse-settingsRow\">\n                <div class=\"sse-annotationsOption\" data-i18n=\"settings.show-annotations\">Show Annotations</div>\n                <div class=\"sse-annotationsCheck sse-toggleSwitch sse-active\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n            <div class=\"sse-showCollisionRow sse-settingsRow sse-hidden\">\n                <div class=\"sse-showCollisionOption\" data-i18n=\"settings.show-collision\">Show Collision</div>\n                <div class=\"sse-showCollisionCheck sse-toggleSwitch\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n        </div>\n        \n        <div class=\"sse-settingsGroup\">\n            <div class=\"sse-gamingControlsRow sse-settingsRow\">\n                <div class=\"sse-gamingControlsOption\" data-i18n=\"settings.gaming-controls\">Gaming Controls</div>\n                <div class=\"sse-gamingControlsCheck sse-toggleSwitch\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n            \n            <div class=\"sse-qualityRow sse-settingsRow\">\n                <div class=\"sse-qualityOption\" data-i18n=\"settings.quality\">Quality</div>\n                <div class=\"sse-qualityValue\"></div>\n            </div>\n            <div class=\"sse-qualitySliderRow sse-settingsRow\">\n                <div class=\"sse-qualityTrack\">\n                    <div class=\"sse-qualityRail\">\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityThumb\"></div>\n                    </div>\n                </div>\n            </div>\n            \n            <div class=\"sse-performanceModeRow sse-settingsRow sse-hidden\">\n                <div class=\"sse-performanceModeOption\" data-i18n=\"settings.performance-mode\">Performance Mode</div>\n                <div class=\"sse-performanceModeCheck sse-toggleSwitch\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n        </div>\n        \n        <div class=\"sse-settingsGroup\">\n            <div class=\"sse-settingsRow\">\n                <button class=\"sse-frame\" data-i18n=\"settings.frame\">Frame</button>\n                <button class=\"sse-reset\" data-i18n=\"settings.reset\">Reset</button>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-tooltip\"></div>\n\n    \n    <div class=\"sse-infoPanel sse-hidden\">\n        <div class=\"sse-infoPanelContent\" onpointerdown=\"event.stopPropagation()\" onwheel=\"event.stopPropagation()\">\n            <button class=\"sse-infoClose sse-panelButton\">\n                <svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"#closeIcon\" /></svg>\n            </button>\n            <a\n                class=\"sse-viewerTitle\"\n                href=\"https://github.com/playcanvas/supersplat-viewer\"\n                target=\"_blank\"\n                rel=\"noopener noreferrer\"\n            >\n                <svg class=\"sse-viewerLogo\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\n                    <use href=\"#supersplatIcon\" />\n                </svg>\n                <span class=\"sse-title-name\">SuperSplat Viewer</span>\n                <span class=\"sse-title-version\">v<span class=\"sse-appVersionLabel\"></span></span>\n            </a>\n            <div class=\"sse-infoGpu\">\n                <span class=\"sse-rendererName\"></span>\n                <span class=\"sse-gpuName\"></span>\n            </div>\n            <div class=\"sse-infoLinks\">\n                <a\n                    class=\"sse-infoLink\"\n                    href=\"https://github.com/playcanvas/engine\"\n                    target=\"_blank\"\n                    rel=\"noopener noreferrer\"\n                >\n                    <span>PlayCanvas Engine</span>\n                    <span class=\"sse-infoLinkVersion\">v<span class=\"sse-engineVersionLabel\"></span></span>\n                </a>\n            </div>\n            <div class=\"sse-infoShortcuts\">\n                <h1 data-i18n=\"help.section.modes\">Mode Switching</h1>\n                <div class=\"sse-infoShortcut\">\n                    <span data-i18n=\"help.action.orbit-mode\">Orbit Mode</span>\n                    <kbd class=\"sse-key\">1</kbd>\n                </div>\n                <div class=\"sse-infoShortcut\">\n                    <span data-i18n=\"help.action.fly-mode\">Fly Mode</span>\n                    <kbd class=\"sse-key\">2</kbd>\n                </div>\n                <div class=\"sse-walkShortcut sse-infoShortcut\">\n                    <span data-i18n=\"help.action.toggle-walk\">Toggle Walk</span>\n                    <kbd class=\"sse-key\">3</kbd>\n                </div>\n                <div class=\"sse-infoShortcut\">\n                    <span data-i18n=\"help.action.toggle-gaming\">Toggle Gaming Controls</span>\n                    <kbd class=\"sse-key\">G</kbd>\n                </div>\n                <div class=\"sse-showCollisionShortcut sse-infoShortcut sse-hidden\">\n                    <span data-i18n=\"help.action.show-collision\">Show Collision</span>\n                    <kbd class=\"sse-key\">V</kbd>\n                </div>\n                <div class=\"sse-playShortcut sse-infoShortcut\">\n                    <span data-i18n=\"help.action.play-pause\">Play / Pause</span>\n                    <kbd class=\"sse-key\" data-i18n=\"help.key.space\">Space</kbd>\n                </div>\n                <div class=\"sse-infoShortcut\">\n                    <span data-i18n=\"help.action.toggle-controls\">Toggle Controls</span>\n                    <kbd class=\"sse-key\">H</kbd>\n                </div>\n                <div class=\"sse-infoShortcut\">\n                    <span data-i18n=\"help.action.toggle-help\">Toggle Info</span>\n                    <span class=\"sse-keys\"><kbd class=\"sse-key\">Shift</kbd><kbd class=\"sse-key\">H</kbd></span>\n                </div>\n                <div class=\"sse-infoShortcut\">\n                    <span data-i18n=\"help.action.exit-cancel\">Exit / Cancel</span>\n                    <kbd class=\"sse-key\" data-i18n=\"help.key.esc\">Esc</kbd>\n                </div>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-xrModal sse-hidden\" onwheel=\"event.stopPropagation()\">\n        <div class=\"sse-xrModalContent\" onpointerdown=\"event.stopPropagation()\">\n            <h2 data-i18n=\"xr-modal.title\">WebGL Required</h2>\n            <p data-i18n=\"xr-modal.message\">\n                AR and VR are not supported on the WebGPU renderer. Pressing OK will reload the viewer with WebGL.\n            </p>\n            <div class=\"sse-xrModalButtons\">\n                <button class=\"sse-xrModalCancel\" data-i18n=\"xr-modal.cancel\">Cancel</button>\n                <button class=\"sse-xrModalOk\" data-i18n=\"xr-modal.ok\">OK</button>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-vrPrompt sse-hidden\" onwheel=\"event.stopPropagation()\">\n        <button class=\"sse-vrPromptPill\" type=\"button\">\n            <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                <g class=\"sse-stroke\"><use href=\"#vrIcon\" /></g>\n                <g class=\"sse-fill\"><use href=\"#vrIcon\" /></g>\n            </svg>\n            <span class=\"sse-vrPromptText\" data-i18n=\"vr-prompt.loading\">Loading…</span>\n        </button>\n    </div>\n\n    \n    <div class=\"sse-xrHint sse-hidden\" data-i18n=\"xr-hint.stalled\">Nothing happening? Switch tabs and back.</div>\n</div>\n\n<svg>\n    <symbol id=\"playIcon\" viewBox=\"-2 0 24 24\">\n        <path\n            d=\"M1 1.98725C1 1.20022 1.87789 0.730421 2.5332 1.16694L14.5605 9.18061C15.146 9.57066 15.146 10.4302 14.5605 10.8203L2.5332 18.833C1.87788 19.2695 1 18.7997 1 18.0126V1.98725Z\"\n            transform=\"translate(2 2)\"\n        />\n    </symbol>\n    <symbol id=\"pauseIcon\" viewBox=\"0 0 20 20\">\n        <path d=\"M5 16V4h3v12H5zm7-12h3v12h-3V4z\" />\n    </symbol>\n    <symbol id=\"orbitIcon\" viewBox=\"-2 -2 20 20\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M4.44728 1.7561C6.14077 0.763957 8.53159 1.57857 10.4375 3.58357C12.75 3.02099 14.4585 3.40647 14.6491 4.73071C14.7831 5.66256 14.139 6.87994 12.9942 8.09008C13.7427 10.7586 13.2413 13.2551 11.5527 14.2444C9.85867 15.2369 7.46679 14.4208 5.56056 12.4143C3.34914 12.9521 1.691 12.6254 1.38412 11.4371L1.35092 11.2698C1.21678 10.3379 1.85972 9.11931 3.00457 7.90909C2.28693 5.34963 2.72037 2.94871 4.24741 1.88435L4.44728 1.7561ZM11.9889 9.03995C11.002 9.88136 9.79998 10.6808 8.47918 11.3303L8.13673 11.4937C7.70533 11.6942 7.28148 11.8681 6.8698 12.0172C7.32387 12.4287 7.79226 12.7587 8.25326 12.9983C9.39237 13.5903 10.3231 13.574 10.946 13.2092C11.5745 12.841 12.0613 12.0184 12.1263 10.7086C12.1518 10.1934 12.1065 9.62999 11.9889 9.03995ZM3.46225 9.20206C3.15128 9.5802 2.91825 9.93412 2.76238 10.2489C2.54363 10.6909 2.51958 10.967 2.53842 11.0985C2.54902 11.1721 2.56635 11.2146 2.67058 11.2763C2.81832 11.3636 3.12484 11.4626 3.6478 11.467C3.95641 11.4696 4.3074 11.4373 4.69402 11.3707C4.45655 11.0439 4.23084 10.6971 4.02215 10.3303C3.81017 9.95774 3.62416 9.58004 3.46225 9.20206ZM10.0358 4.9423C9.42018 5.13611 8.75205 5.40184 8.05014 5.74698C6.61265 6.45384 5.33887 7.34291 4.37175 8.24373C4.55213 8.73829 4.78227 9.2401 5.06511 9.73722C5.33995 10.2202 5.64271 10.6614 5.96355 11.0575C6.5793 10.8637 7.24782 10.5987 7.94988 10.2535C9.38732 9.54667 10.6605 8.65688 11.6276 7.7561C11.4473 7.26173 11.2176 6.76019 10.9349 6.26326C10.66 5.78001 10.3568 5.33855 10.0358 4.9423ZM7.74675 3.00219C6.60759 2.41015 5.67698 2.42644 5.05405 2.79126C4.42548 3.15953 3.93866 3.98199 3.87371 5.29191C3.84822 5.80668 3.89236 6.36967 4.00978 6.95922C4.91091 6.19088 5.9923 5.45862 7.17905 4.84269L7.52084 4.67016C8.07056 4.39986 8.6096 4.17089 9.12957 3.98266C8.67568 3.57138 8.20757 3.24172 7.74675 3.00219ZM12.3522 4.53344C12.0433 4.53086 11.6918 4.56177 11.3047 4.6285C11.5425 4.95566 11.7689 5.3029 11.9779 5.67016C12.1897 6.04255 12.3753 6.41999 12.5371 6.79777C12.8481 6.41965 13.0818 6.06635 13.2376 5.75154C13.4564 5.30973 13.4804 5.03352 13.4616 4.90193C13.451 4.82831 13.4337 4.7859 13.3294 4.7242C13.1817 4.63684 12.8753 4.53787 12.3522 4.53344Z\"\n        />\n    </symbol>\n    <symbol id=\"flyIcon\" viewBox=\"-2 -2 20 20\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12 1.33337C13.4727 1.33337 14.6666 2.52728 14.6666 4.00004C14.6666 5.4728 13.4727 6.66671 12 6.66671C11.4931 6.66671 11.0194 6.52491 10.6159 6.27934L10.2721 6.62374C10.0345 6.86142 9.90102 7.18411 9.90102 7.52022V8.47986C9.90102 8.81597 10.0345 9.13866 10.2721 9.37634L10.6159 9.72009C11.0193 9.47463 11.4932 9.33337 12 9.33337C13.4727 9.33337 14.6666 10.5273 14.6666 12C14.6666 13.4728 13.4727 14.6667 12 14.6667C10.5272 14.6667 9.33331 13.4728 9.33331 12C9.33331 11.4932 9.47457 11.0194 9.72003 10.6159L9.37628 10.2722C9.1386 10.0345 8.81591 9.90108 8.4798 9.90108H7.52016C7.18405 9.90108 6.86136 10.0345 6.62368 10.2722L6.27928 10.6159C6.52485 11.0195 6.66665 11.4931 6.66665 12C6.66665 13.4728 5.47274 14.6667 3.99998 14.6667C2.52722 14.6667 1.33331 13.4728 1.33331 12C1.33331 10.5273 2.52722 9.33337 3.99998 9.33337C4.50658 9.33337 4.98008 9.47481 5.38344 9.72009L5.72784 9.37634C5.9655 9.13866 6.09894 8.81597 6.09894 8.47986V7.52022C6.09894 7.18411 5.9655 6.86142 5.72784 6.62374L5.38344 6.27934C4.98001 6.52473 4.5067 6.66671 3.99998 6.66671C2.52722 6.66671 1.33331 5.4728 1.33331 4.00004C1.33331 2.52728 2.52722 1.33337 3.99998 1.33337C5.47274 1.33337 6.66665 2.52728 6.66665 4.00004C6.66665 4.50676 6.52467 4.98008 6.27928 5.3835L6.62368 5.72791C6.86136 5.96556 7.18405 6.099 7.52016 6.099H8.4798C8.81591 6.099 9.1386 5.96556 9.37628 5.72791L9.72003 5.3835C9.47475 4.98014 9.33331 4.50664 9.33331 4.00004C9.33331 2.52728 10.5272 1.33337 12 1.33337ZM3.99998 10.3998C3.11632 10.3998 2.39972 11.1164 2.39972 12C2.39972 12.8837 3.11632 13.6003 3.99998 13.6003C4.88364 13.6003 5.60024 12.8837 5.60024 12C5.60024 11.7911 5.55917 11.5919 5.48631 11.4089L4.41469 12.4812C4.16723 12.7284 3.76625 12.7286 3.51886 12.4812C3.27147 12.2338 3.27158 11.8328 3.51886 11.5853L4.59047 10.5131C4.40769 10.4404 4.20862 10.3998 3.99998 10.3998ZM12 10.3998C11.7911 10.3998 11.5918 10.4403 11.4088 10.5131L12.4811 11.5853C12.7284 11.8328 12.7285 12.2338 12.4811 12.4812C12.2337 12.7286 11.8327 12.7284 11.5853 12.4812L10.513 11.4089C10.4402 11.5918 10.3997 11.7912 10.3997 12C10.3997 12.8837 11.1163 13.6003 12 13.6003C12.8836 13.6003 13.6002 12.8837 13.6002 12C13.6002 11.1164 12.8836 10.3998 12 10.3998ZM3.99998 2.39978C3.11632 2.39978 2.39972 3.11639 2.39972 4.00004C2.39972 4.8837 3.11632 5.6003 3.99998 5.6003C4.20871 5.6003 4.40763 5.55909 4.59047 5.48637L3.51886 4.41475C3.27158 4.16729 3.27147 3.76631 3.51886 3.51892C3.76625 3.27153 4.16723 3.27164 4.41469 3.51892L5.48631 4.59054C5.55903 4.40769 5.60024 4.20877 5.60024 4.00004C5.60024 3.11639 4.88364 2.39978 3.99998 2.39978ZM12 2.39978C11.1163 2.39978 10.3997 3.11639 10.3997 4.00004C10.3997 4.20868 10.4403 4.40775 10.513 4.59054L11.5853 3.51892C11.8327 3.27164 12.2337 3.27153 12.4811 3.51892C12.7285 3.76631 12.7284 4.16729 12.4811 4.41475L11.4088 5.48637C11.5918 5.55923 11.791 5.6003 12 5.6003C12.8836 5.6003 13.6002 4.8837 13.6002 4.00004C13.6002 3.11639 12.8836 2.39978 12 2.39978Z\"\n        />\n    </symbol>\n    <symbol id=\"walkIcon\" viewBox=\"-2 -2 20 20\">\n        <path d=\"M9.75 2a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0zM5.25 4.75h5.5v4.5h-.5v5h-2v-5h-.5v5h-2v-5h-.5z\" />\n    </symbol>\n    <symbol id=\"arIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12 15.3994V6H16.9629C18.2109 6 19.1167 6.1089 19.6797 6.32715C20.248 6.53997 20.7021 6.92247 21.042 7.47363C21.3818 8.02476 21.5518 8.65491 21.5518 9.36426C21.5518 10.2645 21.2943 11.0093 20.7793 11.5986C20.2641 12.1825 19.4938 12.5513 18.4688 12.7041C18.9786 13.0097 19.3983 13.3453 19.7275 13.7109C20.0621 14.0766 20.5113 14.7261 21.0742 15.6592L22.5 18H19.6797L17.9746 15.3887C17.3694 14.4559 16.9555 13.8691 16.7324 13.6289C16.5095 13.3835 16.2729 13.2172 16.0234 13.1299C15.7738 13.0371 15.3777 12.9902 14.8359 12.9902H14.3584V18H10.4053L9.35742 15.2744H4.56055L3.57031 18H1L5.67383 6H8.23633L12 15.3994ZM5.30566 13.252H8.58008L6.92676 8.7998L5.30566 13.252ZM14.3584 11.0752H16.1025C17.2336 11.0752 17.9401 11.0259 18.2217 10.9277C18.5032 10.8295 18.7235 10.66 18.8828 10.4199C19.0421 10.1798 19.1221 9.87966 19.1221 9.51953C19.122 9.11597 19.016 8.79138 18.8037 8.5459C18.5966 8.29488 18.3013 8.13677 17.9189 8.07129C17.7276 8.04401 17.1541 8.03027 16.1982 8.03027H14.3584V11.0752Z\"\n        />\n    </symbol>\n    <symbol id=\"vrIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M5.52148 10.7021L7.15918 15.1133L8.76465 10.7021L9.50195 8.7002L10.4834 6H16.9541C18.1903 6 19.0879 6.10801 19.6455 6.32422C20.2081 6.53499 20.6576 6.9134 20.9941 7.45898C21.3308 8.00484 21.499 8.62946 21.499 9.33203C21.499 10.2239 21.2446 10.9622 20.7344 11.5459C20.2241 12.1242 19.4606 12.4893 18.4453 12.6406C18.9503 12.9433 19.3662 13.2756 19.6924 13.6377C20.0238 13.9999 20.4688 14.6432 21.0264 15.5674L22.4385 17.8857H19.6455L17.9561 15.2998C17.3565 14.3758 16.9466 13.7946 16.7256 13.5566C16.5047 13.3135 16.2706 13.148 16.0234 13.0615C15.7762 12.9696 15.3841 12.9238 14.8477 12.9238H14.374V17.8857H12.0381V8.54395L8.39941 17.8857H5.86133L1.10254 6H3.71289L5.52148 10.7021ZM14.374 11.0264H16.1025C17.2228 11.0264 17.9224 10.9781 18.2012 10.8809C18.4799 10.7836 17.6986 10.6157 18.8564 10.3779C19.0141 10.1402 19.0928 9.84288 19.0928 9.48633C19.0928 9.08641 18.9877 8.7647 18.7773 8.52148C18.5722 8.27286 18.2801 8.11565 17.9014 8.05078C17.712 8.02376 17.1439 8.01075 16.1973 8.01074H14.374V11.0264Z\"\n        />\n    </symbol>\n    <symbol id=\"infoIcon\" viewBox=\"-2 -2 24 24\">\n        <path\n            d=\"M9.98633 7.58301C10.2598 7.58301 10.4854 7.67643 10.6631 7.86328C10.8408 8.05013 10.9297 8.3099 10.9297 8.64258V14.0361C10.9297 14.4098 10.8408 14.6924 10.6631 14.8838C10.4854 15.0752 10.2598 15.1709 9.98633 15.1709C9.71289 15.1709 9.48958 15.0729 9.31641 14.877C9.14779 14.681 9.06348 14.4007 9.06348 14.0361V8.69727C9.06348 8.32812 9.14779 8.05013 9.31641 7.86328C9.48958 7.67643 9.71289 7.58301 9.98633 7.58301Z\"\n        />\n        <path\n            d=\"M10.0068 4.88965C10.2484 4.88965 10.4626 4.96712 10.6494 5.12207C10.8363 5.27702 10.9297 5.5026 10.9297 5.79883C10.9297 6.08594 10.8385 6.31152 10.6562 6.47559C10.474 6.63509 10.2575 6.71484 10.0068 6.71484C9.74707 6.71484 9.52376 6.63509 9.33691 6.47559C9.15462 6.31608 9.06348 6.09049 9.06348 5.79883C9.06348 5.53451 9.1569 5.31803 9.34375 5.14941C9.53516 4.97624 9.75618 4.88965 10.0068 4.88965Z\"\n        />\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M10 0C15.5228 0 20 4.47715 20 10C20 15.5228 15.5228 20 10 20C4.47715 20 0 15.5228 0 10C0 4.47715 4.47715 0 10 0ZM10 1.7998C5.47126 1.7998 1.7998 5.47126 1.7998 10C1.7998 14.5287 5.47126 18.2002 10 18.2002C14.5287 18.2002 18.2002 14.5287 18.2002 10C18.2002 5.47126 14.5287 1.7998 10 1.7998Z\"\n        />\n    </symbol>\n    <symbol id=\"settingsIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12 8C14.2091 8 16 9.79086 16 12C16 14.2091 14.2091 16 12 16C9.79086 16 8 14.2091 8 12C8 9.79086 9.79086 8 12 8ZM12 9.7998C10.785 9.7998 9.7998 10.785 9.7998 12C9.7998 13.215 10.785 14.2002 12 14.2002C13.215 14.2002 14.2002 13.215 14.2002 12C14.2002 10.785 13.215 9.7998 12 9.7998Z\"\n        />\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12.7119 2.2002C13.1961 2.20028 13.6296 2.49055 13.8164 2.93066L13.8506 3.02051L14.3652 4.56641C14.7875 4.70091 15.1932 4.87075 15.5801 5.07129L17.042 4.3418L17.1299 4.30176C17.5436 4.13502 18.017 4.21245 18.3564 4.50195L18.4268 4.56641L19.4336 5.57324C19.7985 5.93836 19.8889 6.49621 19.6582 6.95801L18.9268 8.41895C19.1274 8.80592 19.2971 9.21159 19.4316 9.63379L20.9795 10.1504C21.4693 10.3138 21.7997 10.7717 21.7998 11.2881V12.7119C21.7997 13.2284 21.4695 13.6873 20.9795 13.8506L19.4316 14.3652C19.2971 14.7875 19.1274 15.1932 18.9268 15.5801L19.6582 17.042C19.8889 17.5038 19.7985 18.0616 19.4336 18.4268L18.4268 19.4336C18.0616 19.7985 17.5038 19.8889 17.042 19.6582L15.5801 18.9268C15.1932 19.1274 14.7875 19.2971 14.3652 19.4316L13.8506 20.9795C13.6873 21.4695 13.2284 21.7997 12.7119 21.7998H11.2881C10.7717 21.7997 10.3138 21.4693 10.1504 20.9795L9.63379 19.4316C9.21159 19.2971 8.80592 19.1274 8.41895 18.9268L6.95801 19.6582C6.49621 19.8889 5.93836 19.7985 5.57324 19.4336L4.56641 18.4268C4.20146 18.0617 4.1112 17.5038 4.3418 17.042L5.07129 15.5801C4.87075 15.1932 4.70091 14.7875 4.56641 14.3652L3.02051 13.8506C2.53057 13.6873 2.20029 13.2283 2.2002 12.7119V11.2881C2.20024 10.7718 2.53076 10.3139 3.02051 10.1504L4.56641 9.63379C4.70094 9.21149 4.86966 8.80498 5.07031 8.41797L4.3418 6.95801C4.11113 6.49617 4.20145 5.93834 4.56641 5.57324L5.57324 4.56641C5.93834 4.20145 6.49617 4.11113 6.95801 4.3418L8.41797 5.07031C8.80498 4.86966 9.21149 4.70094 9.63379 4.56641L10.1504 3.02051L10.1836 2.92969C10.3706 2.49001 10.8042 2.20023 11.2881 2.2002H12.7119ZM11.0186 5.4707L10.8809 5.88477L10.458 5.99316C9.88479 6.13982 9.34317 6.36768 8.84473 6.66309L8.46875 6.88477L8.0791 6.69043L6.50098 5.90137L5.90137 6.50098L6.69043 8.0791L6.88477 8.46875L6.66309 8.84473C6.36768 9.34317 6.13982 9.88479 5.99316 10.458L5.88477 10.8809L5.4707 11.0186L3.7998 11.5762V12.4229L5.4707 12.9805L5.88477 13.1182L5.99316 13.541C6.13969 14.1141 6.36763 14.6556 6.66309 15.1543L6.88477 15.5303L6.69043 15.9199L5.90137 17.498L6.50098 18.0977L8.0791 17.3086L8.46875 17.1133L8.84473 17.3359C9.34314 17.6314 9.88463 17.8591 10.458 18.0059L10.8809 18.1143L11.0186 18.5283L11.5771 20.2002H12.4229L13.1182 18.1143L13.541 18.0059C14.1143 17.8593 14.6556 17.6314 15.1543 17.3359L15.5303 17.1143L15.9199 17.3086L17.498 18.0977L18.0977 17.498L17.3086 15.9199L17.1143 15.5303L17.3359 15.1543C17.6314 14.6556 17.8593 14.1143 18.0059 13.541L18.1143 13.1182L20.2002 12.4229V11.5762L18.1143 10.8809L18.0059 10.458C17.8591 9.88463 17.6314 9.34314 17.3359 8.84473L17.1133 8.46875L17.3086 8.0791L18.0977 6.50098L17.498 5.90137L15.9199 6.69043L15.5303 6.88477L15.1543 6.66309C14.6556 6.36763 14.1141 6.13969 13.541 5.99316L13.1182 5.88477L12.9805 5.4707L12.4229 3.7998H11.5762L11.0186 5.4707Z\"\n        />\n    </symbol>\n    <symbol id=\"enterFullscreenIcon\" viewBox=\"0 0 24 24\">\n        <path\n            d=\"M3 14.7002C3.49693 14.7002 3.90018 15.1027 3.90039 15.5996V20C3.90039 20.0552 3.94477 20.0996 4 20.0996H8.40039C8.89727 20.0998 9.2998 20.5031 9.2998 21C9.2998 21.4969 8.89727 21.9002 8.40039 21.9004H4C2.95066 21.9004 2.09961 21.0493 2.09961 20V15.5996C2.09982 15.1027 2.50307 14.7002 3 14.7002Z\"\n        />\n        <path\n            d=\"M21 14.7002C21.4969 14.7002 21.9002 15.1027 21.9004 15.5996V20C21.9004 21.0493 21.0493 21.9004 20 21.9004H15.5996C15.1027 21.9002 14.7002 21.4969 14.7002 21C14.7002 20.5031 15.1027 20.0998 15.5996 20.0996H20C20.0552 20.0996 20.0996 20.0552 20.0996 20V15.5996C20.0998 15.1027 20.5031 14.7002 21 14.7002Z\"\n        />\n        <path\n            d=\"M8.40039 2.09961C8.89727 2.09982 9.2998 2.50307 9.2998 3C9.2998 3.49693 8.89727 3.90018 8.40039 3.90039H4C3.94477 3.90039 3.90039 3.94477 3.90039 4V8.40039C3.90018 8.89727 3.49693 9.2998 3 9.2998C2.50307 9.2998 2.09982 8.89727 2.09961 8.40039V4C2.09961 2.95066 2.95066 2.09961 4 2.09961H8.40039Z\"\n        />\n        <path\n            d=\"M20 2.09961C21.0493 2.09961 21.9004 2.95066 21.9004 4V8.40039C21.9002 8.89727 21.4969 9.2998 21 9.2998C20.5031 9.2998 20.0998 8.89727 20.0996 8.40039V4C20.0996 3.94477 20.0552 3.90039 20 3.90039H15.5996C15.1027 3.90018 14.7002 3.49693 14.7002 3C14.7002 2.50307 15.1027 2.09982 15.5996 2.09961H20Z\"\n        />\n    </symbol>\n    <symbol id=\"supersplatIcon\" viewBox=\"64 64 384 384\">\n        <path\n            fill=\"#F26722\"\n            d=\"M129.83,217c9.75,0,17.64-7.9,17.64-17.64s-7.9-17.64-17.64-17.64-17.64,7.9-17.64,17.64,7.9,17.64,17.64,17.64Z\"\n        />\n        <path\n            fill=\"#F26722\"\n            d=\"M388.74,253.94c-12.46,0-22.57,10.11-22.57,22.57s10.11,22.57,22.57,22.57,22.57-10.11,22.57-22.57-10.11-22.57-22.57-22.57h0Z\"\n        />\n        <path\n            fill=\"#F26722\"\n            d=\"M345.26,161.1h.02c.37-.05.65-.22.97-.33,16.78-2.32,29.75-16.57,29.75-33.99,0-19.04-15.43-34.46-34.46-34.46s-34.46,15.43-34.46,34.46c0,4.29.88,8.35,2.32,12.14.04.12-.01.25.04.38,10.55,29.18-22.33,23.62-39.07,20.74-.49-.09-.88-.07-1.32-.11-4.27-.56-8.59-.97-13.03-.97-53.93,0-97.64,43.71-97.64,97.64,0,9.84,1.48,19.32,4.2,28.28.04.1,0,.17.05.27,8.97,30.15-14.83,25.49-25.52,25.69-1.04-.13-2.09-.32-3.18-.32-13.51,0-24.45,10.94-24.45,24.45s10.94,24.45,24.45,24.45c11.69,0,21.44-8.22,23.85-19.19h.02c6.31-26.57,25.9-18.02,31.15-12.67.2.2.4.26.59.42,17.44,16.25,40.75,26.26,66.47,26.26.67,0,1.34-.09,2.01-.1.66.01,1.31.04,2.04.04,9.7-.04,17.82,10.91,4.94,29.68h.13c-4.42,6.01-7.1,13.36-7.1,21.41,0,20.09,16.29,36.39,36.39,36.39s36.39-16.29,36.39-36.39c0-15.4-9.61-28.49-23.12-33.81-.32-.15-.61-.29-.98-.45-12.28-4.94-25.43-17.69-6.89-27.1l-.04-.1c31.93-16.06,53.88-49.02,53.88-87.2,0-21.15-6.8-40.68-18.23-56.66-.13-.23-.23-.47-.44-.74-23.15-31.67-2.37-36.07,10.3-38.09h-.01Z\"\n        />\n        <path\n            fill=\"#fff\"\n            d=\"M230.79,284.71c0,7.95-6.44,14.38-14.38,14.38s-14.38-6.44-14.38-14.38v-22.95c0-7.95,6.44-14.38,14.38-14.38s14.38,6.44,14.38,14.38v22.95Z\"\n        />\n        <path\n            fill=\"#fff\"\n            d=\"M309.78,284.71c0,7.95-6.44,14.38-14.38,14.38s-14.38-6.44-14.38-14.38v-22.95c0-7.95,6.44-14.38,14.38-14.38s14.38,6.44,14.38,14.38v22.95Z\"\n        />\n    </symbol>\n    <symbol id=\"keyboardIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M4 5.5h16a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H4A2.5 2.5 0 0 1 1.5 16V8A2.5 2.5 0 0 1 4 5.5Zm0 1.8a.7.7 0 0 0-.7.7v8c0 .39.31.7.7.7h16a.7.7 0 0 0 .7-.7V8a.7.7 0 0 0-.7-.7H4Z\"\n        />\n        <path d=\"M5 9h2v2H5zM8.5 9h2v2h-2zM12 9h2v2h-2zM15.5 9h2v2h-2zM7 13h10v2H7z\" />\n    </symbol>\n    <symbol id=\"closeIcon\" viewBox=\"0 0 24 24\">\n        <path d=\"M6 6l12 12M18 6L6 18\" />\n    </symbol>\n    <symbol id=\"chevronLeftIcon\" viewBox=\"0 0 24 24\">\n        <path d=\"M15 19l-7-7 7-7\" />\n    </symbol>\n    <symbol id=\"chevronRightIcon\" viewBox=\"0 0 24 24\">\n        <path d=\"M9 5l7 7-7 7\" />\n    </symbol>\n    <symbol id=\"exitFullscreenIcon\" viewBox=\"0 0 24 24\">\n        <path\n            d=\"M8 15.0996C8.49706 15.0996 8.90039 15.5029 8.90039 16V21C8.90039 21.4971 8.49706 21.9004 8 21.9004C7.50294 21.9004 7.09961 21.4971 7.09961 21V16.9004H3C2.50294 16.9004 2.09961 16.4971 2.09961 16C2.09961 15.5029 2.50294 15.0996 3 15.0996H8Z\"\n        />\n        <path\n            d=\"M21 15.0996C21.4971 15.0996 21.9004 15.5029 21.9004 16C21.9004 16.4971 21.4971 16.9004 21 16.9004H16.9004V21C16.9004 21.4971 16.4971 21.9004 16 21.9004C15.5029 21.9004 15.0996 21.4971 15.0996 21V16C15.0996 15.5029 15.5029 15.0996 16 15.0996H21Z\"\n        />\n        <path\n            d=\"M8 2.09961C8.49706 2.09961 8.90039 2.50294 8.90039 3V8C8.90039 8.49706 8.49706 8.90039 8 8.90039H3C2.50294 8.90039 2.09961 8.49706 2.09961 8C2.09961 7.50294 2.50294 7.09961 3 7.09961H7.09961V3C7.09961 2.50294 7.50294 2.09961 8 2.09961Z\"\n        />\n        <path\n            d=\"M16 2.09961C16.4971 2.09961 16.9004 2.50294 16.9004 3V7.09961H21C21.4971 7.09961 21.9004 7.50294 21.9004 8C21.9004 8.49706 21.4971 8.90039 21 8.90039H16C15.5029 8.90039 15.0996 8.49706 15.0996 8V3C15.0996 2.50294 15.5029 2.09961 16 2.09961Z\"\n        />\n    </symbol>\n</svg>\n";
+var uiHtml = "\n<canvas></canvas>\n\n<div class=\"sse-sceneLayer\"></div>\n\n<div class=\"sse-ui\">\n    <div class=\"sse-poster\"></div>\n\n    \n    <div class=\"sse-loadingWrap\">\n        <div class=\"sse-loadingText\"></div>\n        <div class=\"sse-loadingBar\"></div>\n    </div>\n\n    <div class=\"sse-controlsWrap sse-hidden\">\n        \n        <div class=\"sse-timelineContainer sse-hidden\">\n            <div class=\"sse-line\"></div>\n            <div class=\"sse-handle\"></div>\n            <div class=\"sse-time sse-hidden\">0:00</div>\n        </div>\n\n        \n        <div class=\"sse-buttonsContainer\">\n            <div class=\"sse-buttonGroup\">\n                <button class=\"sse-play sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#playIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#playIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-pause sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24px\" height=\"24px\">\n                        <g class=\"sse-stroke\"><use href=\"#pauseIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#pauseIcon\" /></g>\n                    </svg>\n                </button>\n            </div>\n\n            <div class=\"sse-spacer\"></div>\n\n            <div class=\"sse-buttonGroup\">\n                <button class=\"sse-orbitCamera sse-controlButton sse-toggle sse-left\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#orbitIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#orbitIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-flyCamera sse-controlButton sse-toggle sse-right\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#flyIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#flyIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-fpsCamera sse-controlButton sse-toggle sse-right sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#walkIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#walkIcon\" /></g>\n                    </svg>\n                </button>\n            </div>\n\n            <div class=\"sse-buttonGroup\">\n                \n                <button class=\"sse-settings sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#settingsIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#settingsIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-controlsButton sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#keyboardIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#keyboardIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-info sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#infoIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#infoIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-arMode sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#arIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#arIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-vrMode sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#vrIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#vrIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-enterFullscreen sse-controlButton\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#enterFullscreenIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#enterFullscreenIcon\" /></g>\n                    </svg>\n                </button>\n                <button class=\"sse-exitFullscreen sse-controlButton sse-hidden\">\n                    <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                        <g class=\"sse-stroke\"><use href=\"#exitFullscreenIcon\" /></g>\n                        <g class=\"sse-fill\"><use href=\"#exitFullscreenIcon\" /></g>\n                    </svg>\n                </button>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-joystickBase sse-hidden\">\n        <div class=\"sse-joystick\"></div>\n    </div>\n\n    \n    <div class=\"sse-annotationNav sse-hidden\">\n        <button class=\"sse-annotationPrev\">\n            <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">\n                <g class=\"sse-stroke\"><use href=\"#chevronLeftIcon\" /></g>\n                <g class=\"sse-fill\"><use href=\"#chevronLeftIcon\" /></g>\n            </svg>\n        </button>\n        <div class=\"sse-annotationInfo\">\n            <span class=\"sse-annotationNavNumber\"></span>\n            <span class=\"sse-annotationNavTitle\"></span>\n        </div>\n        <button class=\"sse-annotationNext\">\n            <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\">\n                <g class=\"sse-stroke\"><use href=\"#chevronRightIcon\" /></g>\n                <g class=\"sse-fill\"><use href=\"#chevronRightIcon\" /></g>\n            </svg>\n        </button>\n    </div>\n\n    \n    <div class=\"sse-controlsHint sse-hidden\">\n        <div class=\"sse-controlsHintRows\"></div>\n        \n        <div class=\"sse-controlsHintFooter\">\n            \n            <svg class=\"sse-controlsHintIcon\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\n                <use href=\"#orbitIcon\" />\n            </svg>\n            <div class=\"sse-controlsHintTitles\">\n                \n                <span class=\"sse-controlsHintTitle\"></span>\n                <div class=\"sse-controlsHintTabs\">\n                    <button class=\"sse-controlsHintTab sse-controlsHintCameraTab\">\n                        <svg class=\"sse-controlsHintTabIcon\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\n                            <use href=\"#orbitIcon\" />\n                        </svg>\n                        <span class=\"sse-controlsHintCameraLabel\"></span>\n                    </button>\n                    <button class=\"sse-controlsHintTab sse-controlsHintGlobalTab\">\n                        <svg class=\"sse-controlsHintTabIcon\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\n                            <use href=\"#keyboardIcon\" />\n                        </svg>\n                        <span data-i18n=\"help.tab.global\">Global</span>\n                    </button>\n                </div>\n                <span class=\"sse-controlsHintSubtitle\"></span>\n            </div>\n            <button class=\"sse-controlsHintClose sse-panelButton\">\n                <svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"#closeIcon\" /></svg>\n            </button>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-settingsPanel sse-hidden\">\n        \n        <div class=\"sse-settingsGroup\">\n            \n            <div class=\"sse-qualityRow sse-settingsRow\">\n                <div class=\"sse-qualityOption\" data-i18n=\"settings.quality\">Quality</div>\n                <div class=\"sse-qualityValue\"></div>\n            </div>\n            <div class=\"sse-qualitySliderRow sse-settingsRow\">\n                <div class=\"sse-qualityTrack\">\n                    <div class=\"sse-qualityRail\">\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityStop\"></div>\n                        <div class=\"sse-qualityThumb\"></div>\n                    </div>\n                </div>\n            </div>\n            \n            <div class=\"sse-performanceModeRow sse-settingsRow sse-hidden\">\n                <div class=\"sse-performanceModeOption\" data-i18n=\"settings.performance-mode\">Performance Mode</div>\n                <div class=\"sse-performanceModeCheck sse-toggleSwitch\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n            \n            <div class=\"sse-annotationsRow sse-settingsRow\">\n                <div class=\"sse-annotationsOption\" data-i18n=\"settings.show-annotations\">Show Annotations</div>\n                <div class=\"sse-annotationsCheck sse-toggleSwitch sse-active\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n            <div class=\"sse-showCollisionRow sse-settingsRow sse-hidden\">\n                <div class=\"sse-showCollisionOption\" data-i18n=\"settings.show-collision\">Show Collision</div>\n                <div class=\"sse-showCollisionCheck sse-toggleSwitch\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n        </div>\n        \n        <div class=\"sse-settingsGroup\">\n            <div class=\"sse-gamingControlsRow sse-settingsRow\">\n                <div class=\"sse-gamingControlsOption\" data-i18n=\"settings.gaming-controls\">Gaming Controls</div>\n                <div class=\"sse-gamingControlsCheck sse-toggleSwitch\">\n                    <div class=\"sse-toggleTrack\"><div class=\"sse-toggleThumb\"></div></div>\n                </div>\n            </div>\n            <div class=\"sse-settingsRow\">\n                <button class=\"sse-frame\" data-i18n=\"settings.frame\">Frame</button>\n                <button class=\"sse-reset\" data-i18n=\"settings.reset\">Reset</button>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-tooltip\"></div>\n\n    \n    <div class=\"sse-infoPanel sse-hidden\">\n        <div class=\"sse-infoPanelContent\" onpointerdown=\"event.stopPropagation()\" onwheel=\"event.stopPropagation()\">\n            <button class=\"sse-infoClose sse-panelButton\">\n                <svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"#closeIcon\" /></svg>\n            </button>\n            <a\n                class=\"sse-viewerTitle\"\n                href=\"https://github.com/playcanvas/supersplat-viewer\"\n                target=\"_blank\"\n                rel=\"noopener noreferrer\"\n            >\n                <svg class=\"sse-viewerLogo\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">\n                    <use href=\"#supersplatIcon\" />\n                </svg>\n                <span class=\"sse-title-name\">SuperSplat Viewer</span>\n                <span class=\"sse-title-version\">v<span class=\"sse-appVersionLabel\"></span></span>\n            </a>\n            <div class=\"sse-infoGpu\">\n                <span class=\"sse-rendererName\"></span>\n                <span class=\"sse-gpuName\"></span>\n            </div>\n            <div class=\"sse-infoLinks\">\n                <a\n                    class=\"sse-infoLink\"\n                    href=\"https://github.com/playcanvas/engine\"\n                    target=\"_blank\"\n                    rel=\"noopener noreferrer\"\n                >\n                    <span>PlayCanvas Engine</span>\n                    <span class=\"sse-infoLinkVersion\">v<span class=\"sse-engineVersionLabel\"></span></span>\n                </a>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-xrModal sse-hidden\" onwheel=\"event.stopPropagation()\">\n        <div class=\"sse-xrModalContent\" onpointerdown=\"event.stopPropagation()\">\n            <h2 data-i18n=\"xr-modal.title\">WebGL Required</h2>\n            <p data-i18n=\"xr-modal.message\">\n                AR and VR are not supported on the WebGPU renderer. Pressing OK will reload the viewer with WebGL.\n            </p>\n            <div class=\"sse-xrModalButtons\">\n                <button class=\"sse-xrModalCancel\" data-i18n=\"xr-modal.cancel\">Cancel</button>\n                <button class=\"sse-xrModalOk\" data-i18n=\"xr-modal.ok\">OK</button>\n            </div>\n        </div>\n    </div>\n\n    \n    <div class=\"sse-vrPrompt sse-hidden\" onwheel=\"event.stopPropagation()\">\n        <button class=\"sse-vrPromptPill\" type=\"button\">\n            <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\">\n                <g class=\"sse-stroke\"><use href=\"#vrIcon\" /></g>\n                <g class=\"sse-fill\"><use href=\"#vrIcon\" /></g>\n            </svg>\n            <span class=\"sse-vrPromptText\" data-i18n=\"vr-prompt.loading\">Loading…</span>\n        </button>\n    </div>\n\n    \n    <div class=\"sse-xrHint sse-hidden\" data-i18n=\"xr-hint.stalled\">Nothing happening? Switch tabs and back.</div>\n</div>\n\n<svg>\n    <symbol id=\"playIcon\" viewBox=\"-2 0 24 24\">\n        <path\n            d=\"M1 1.98725C1 1.20022 1.87789 0.730421 2.5332 1.16694L14.5605 9.18061C15.146 9.57066 15.146 10.4302 14.5605 10.8203L2.5332 18.833C1.87788 19.2695 1 18.7997 1 18.0126V1.98725Z\"\n            transform=\"translate(2 2)\"\n        />\n    </symbol>\n    <symbol id=\"pauseIcon\" viewBox=\"0 0 20 20\">\n        <path d=\"M5 16V4h3v12H5zm7-12h3v12h-3V4z\" />\n    </symbol>\n    <symbol id=\"orbitIcon\" viewBox=\"-2 -2 20 20\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M4.44728 1.7561C6.14077 0.763957 8.53159 1.57857 10.4375 3.58357C12.75 3.02099 14.4585 3.40647 14.6491 4.73071C14.7831 5.66256 14.139 6.87994 12.9942 8.09008C13.7427 10.7586 13.2413 13.2551 11.5527 14.2444C9.85867 15.2369 7.46679 14.4208 5.56056 12.4143C3.34914 12.9521 1.691 12.6254 1.38412 11.4371L1.35092 11.2698C1.21678 10.3379 1.85972 9.11931 3.00457 7.90909C2.28693 5.34963 2.72037 2.94871 4.24741 1.88435L4.44728 1.7561ZM11.9889 9.03995C11.002 9.88136 9.79998 10.6808 8.47918 11.3303L8.13673 11.4937C7.70533 11.6942 7.28148 11.8681 6.8698 12.0172C7.32387 12.4287 7.79226 12.7587 8.25326 12.9983C9.39237 13.5903 10.3231 13.574 10.946 13.2092C11.5745 12.841 12.0613 12.0184 12.1263 10.7086C12.1518 10.1934 12.1065 9.62999 11.9889 9.03995ZM3.46225 9.20206C3.15128 9.5802 2.91825 9.93412 2.76238 10.2489C2.54363 10.6909 2.51958 10.967 2.53842 11.0985C2.54902 11.1721 2.56635 11.2146 2.67058 11.2763C2.81832 11.3636 3.12484 11.4626 3.6478 11.467C3.95641 11.4696 4.3074 11.4373 4.69402 11.3707C4.45655 11.0439 4.23084 10.6971 4.02215 10.3303C3.81017 9.95774 3.62416 9.58004 3.46225 9.20206ZM10.0358 4.9423C9.42018 5.13611 8.75205 5.40184 8.05014 5.74698C6.61265 6.45384 5.33887 7.34291 4.37175 8.24373C4.55213 8.73829 4.78227 9.2401 5.06511 9.73722C5.33995 10.2202 5.64271 10.6614 5.96355 11.0575C6.5793 10.8637 7.24782 10.5987 7.94988 10.2535C9.38732 9.54667 10.6605 8.65688 11.6276 7.7561C11.4473 7.26173 11.2176 6.76019 10.9349 6.26326C10.66 5.78001 10.3568 5.33855 10.0358 4.9423ZM7.74675 3.00219C6.60759 2.41015 5.67698 2.42644 5.05405 2.79126C4.42548 3.15953 3.93866 3.98199 3.87371 5.29191C3.84822 5.80668 3.89236 6.36967 4.00978 6.95922C4.91091 6.19088 5.9923 5.45862 7.17905 4.84269L7.52084 4.67016C8.07056 4.39986 8.6096 4.17089 9.12957 3.98266C8.67568 3.57138 8.20757 3.24172 7.74675 3.00219ZM12.3522 4.53344C12.0433 4.53086 11.6918 4.56177 11.3047 4.6285C11.5425 4.95566 11.7689 5.3029 11.9779 5.67016C12.1897 6.04255 12.3753 6.41999 12.5371 6.79777C12.8481 6.41965 13.0818 6.06635 13.2376 5.75154C13.4564 5.30973 13.4804 5.03352 13.4616 4.90193C13.451 4.82831 13.4337 4.7859 13.3294 4.7242C13.1817 4.63684 12.8753 4.53787 12.3522 4.53344Z\"\n        />\n    </symbol>\n    <symbol id=\"flyIcon\" viewBox=\"-2 -2 20 20\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12 1.33337C13.4727 1.33337 14.6666 2.52728 14.6666 4.00004C14.6666 5.4728 13.4727 6.66671 12 6.66671C11.4931 6.66671 11.0194 6.52491 10.6159 6.27934L10.2721 6.62374C10.0345 6.86142 9.90102 7.18411 9.90102 7.52022V8.47986C9.90102 8.81597 10.0345 9.13866 10.2721 9.37634L10.6159 9.72009C11.0193 9.47463 11.4932 9.33337 12 9.33337C13.4727 9.33337 14.6666 10.5273 14.6666 12C14.6666 13.4728 13.4727 14.6667 12 14.6667C10.5272 14.6667 9.33331 13.4728 9.33331 12C9.33331 11.4932 9.47457 11.0194 9.72003 10.6159L9.37628 10.2722C9.1386 10.0345 8.81591 9.90108 8.4798 9.90108H7.52016C7.18405 9.90108 6.86136 10.0345 6.62368 10.2722L6.27928 10.6159C6.52485 11.0195 6.66665 11.4931 6.66665 12C6.66665 13.4728 5.47274 14.6667 3.99998 14.6667C2.52722 14.6667 1.33331 13.4728 1.33331 12C1.33331 10.5273 2.52722 9.33337 3.99998 9.33337C4.50658 9.33337 4.98008 9.47481 5.38344 9.72009L5.72784 9.37634C5.9655 9.13866 6.09894 8.81597 6.09894 8.47986V7.52022C6.09894 7.18411 5.9655 6.86142 5.72784 6.62374L5.38344 6.27934C4.98001 6.52473 4.5067 6.66671 3.99998 6.66671C2.52722 6.66671 1.33331 5.4728 1.33331 4.00004C1.33331 2.52728 2.52722 1.33337 3.99998 1.33337C5.47274 1.33337 6.66665 2.52728 6.66665 4.00004C6.66665 4.50676 6.52467 4.98008 6.27928 5.3835L6.62368 5.72791C6.86136 5.96556 7.18405 6.099 7.52016 6.099H8.4798C8.81591 6.099 9.1386 5.96556 9.37628 5.72791L9.72003 5.3835C9.47475 4.98014 9.33331 4.50664 9.33331 4.00004C9.33331 2.52728 10.5272 1.33337 12 1.33337ZM3.99998 10.3998C3.11632 10.3998 2.39972 11.1164 2.39972 12C2.39972 12.8837 3.11632 13.6003 3.99998 13.6003C4.88364 13.6003 5.60024 12.8837 5.60024 12C5.60024 11.7911 5.55917 11.5919 5.48631 11.4089L4.41469 12.4812C4.16723 12.7284 3.76625 12.7286 3.51886 12.4812C3.27147 12.2338 3.27158 11.8328 3.51886 11.5853L4.59047 10.5131C4.40769 10.4404 4.20862 10.3998 3.99998 10.3998ZM12 10.3998C11.7911 10.3998 11.5918 10.4403 11.4088 10.5131L12.4811 11.5853C12.7284 11.8328 12.7285 12.2338 12.4811 12.4812C12.2337 12.7286 11.8327 12.7284 11.5853 12.4812L10.513 11.4089C10.4402 11.5918 10.3997 11.7912 10.3997 12C10.3997 12.8837 11.1163 13.6003 12 13.6003C12.8836 13.6003 13.6002 12.8837 13.6002 12C13.6002 11.1164 12.8836 10.3998 12 10.3998ZM3.99998 2.39978C3.11632 2.39978 2.39972 3.11639 2.39972 4.00004C2.39972 4.8837 3.11632 5.6003 3.99998 5.6003C4.20871 5.6003 4.40763 5.55909 4.59047 5.48637L3.51886 4.41475C3.27158 4.16729 3.27147 3.76631 3.51886 3.51892C3.76625 3.27153 4.16723 3.27164 4.41469 3.51892L5.48631 4.59054C5.55903 4.40769 5.60024 4.20877 5.60024 4.00004C5.60024 3.11639 4.88364 2.39978 3.99998 2.39978ZM12 2.39978C11.1163 2.39978 10.3997 3.11639 10.3997 4.00004C10.3997 4.20868 10.4403 4.40775 10.513 4.59054L11.5853 3.51892C11.8327 3.27164 12.2337 3.27153 12.4811 3.51892C12.7285 3.76631 12.7284 4.16729 12.4811 4.41475L11.4088 5.48637C11.5918 5.55923 11.791 5.6003 12 5.6003C12.8836 5.6003 13.6002 4.8837 13.6002 4.00004C13.6002 3.11639 12.8836 2.39978 12 2.39978Z\"\n        />\n    </symbol>\n    <symbol id=\"walkIcon\" viewBox=\"-2 -2 20 20\">\n        <path d=\"M9.75 2a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0zM5.25 4.75h5.5v4.5h-.5v5h-2v-5h-.5v5h-2v-5h-.5z\" />\n    </symbol>\n    <symbol id=\"arIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12 15.3994V6H16.9629C18.2109 6 19.1167 6.1089 19.6797 6.32715C20.248 6.53997 20.7021 6.92247 21.042 7.47363C21.3818 8.02476 21.5518 8.65491 21.5518 9.36426C21.5518 10.2645 21.2943 11.0093 20.7793 11.5986C20.2641 12.1825 19.4938 12.5513 18.4688 12.7041C18.9786 13.0097 19.3983 13.3453 19.7275 13.7109C20.0621 14.0766 20.5113 14.7261 21.0742 15.6592L22.5 18H19.6797L17.9746 15.3887C17.3694 14.4559 16.9555 13.8691 16.7324 13.6289C16.5095 13.3835 16.2729 13.2172 16.0234 13.1299C15.7738 13.0371 15.3777 12.9902 14.8359 12.9902H14.3584V18H10.4053L9.35742 15.2744H4.56055L3.57031 18H1L5.67383 6H8.23633L12 15.3994ZM5.30566 13.252H8.58008L6.92676 8.7998L5.30566 13.252ZM14.3584 11.0752H16.1025C17.2336 11.0752 17.9401 11.0259 18.2217 10.9277C18.5032 10.8295 18.7235 10.66 18.8828 10.4199C19.0421 10.1798 19.1221 9.87966 19.1221 9.51953C19.122 9.11597 19.016 8.79138 18.8037 8.5459C18.5966 8.29488 18.3013 8.13677 17.9189 8.07129C17.7276 8.04401 17.1541 8.03027 16.1982 8.03027H14.3584V11.0752Z\"\n        />\n    </symbol>\n    <symbol id=\"vrIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M5.52148 10.7021L7.15918 15.1133L8.76465 10.7021L9.50195 8.7002L10.4834 6H16.9541C18.1903 6 19.0879 6.10801 19.6455 6.32422C20.2081 6.53499 20.6576 6.9134 20.9941 7.45898C21.3308 8.00484 21.499 8.62946 21.499 9.33203C21.499 10.2239 21.2446 10.9622 20.7344 11.5459C20.2241 12.1242 19.4606 12.4893 18.4453 12.6406C18.9503 12.9433 19.3662 13.2756 19.6924 13.6377C20.0238 13.9999 20.4688 14.6432 21.0264 15.5674L22.4385 17.8857H19.6455L17.9561 15.2998C17.3565 14.3758 16.9466 13.7946 16.7256 13.5566C16.5047 13.3135 16.2706 13.148 16.0234 13.0615C15.7762 12.9696 15.3841 12.9238 14.8477 12.9238H14.374V17.8857H12.0381V8.54395L8.39941 17.8857H5.86133L1.10254 6H3.71289L5.52148 10.7021ZM14.374 11.0264H16.1025C17.2228 11.0264 17.9224 10.9781 18.2012 10.8809C18.4799 10.7836 17.6986 10.6157 18.8564 10.3779C19.0141 10.1402 19.0928 9.84288 19.0928 9.48633C19.0928 9.08641 18.9877 8.7647 18.7773 8.52148C18.5722 8.27286 18.2801 8.11565 17.9014 8.05078C17.712 8.02376 17.1439 8.01075 16.1973 8.01074H14.374V11.0264Z\"\n        />\n    </symbol>\n    <symbol id=\"infoIcon\" viewBox=\"-2 -2 24 24\">\n        <path\n            d=\"M9.98633 7.58301C10.2598 7.58301 10.4854 7.67643 10.6631 7.86328C10.8408 8.05013 10.9297 8.3099 10.9297 8.64258V14.0361C10.9297 14.4098 10.8408 14.6924 10.6631 14.8838C10.4854 15.0752 10.2598 15.1709 9.98633 15.1709C9.71289 15.1709 9.48958 15.0729 9.31641 14.877C9.14779 14.681 9.06348 14.4007 9.06348 14.0361V8.69727C9.06348 8.32812 9.14779 8.05013 9.31641 7.86328C9.48958 7.67643 9.71289 7.58301 9.98633 7.58301Z\"\n        />\n        <path\n            d=\"M10.0068 4.88965C10.2484 4.88965 10.4626 4.96712 10.6494 5.12207C10.8363 5.27702 10.9297 5.5026 10.9297 5.79883C10.9297 6.08594 10.8385 6.31152 10.6562 6.47559C10.474 6.63509 10.2575 6.71484 10.0068 6.71484C9.74707 6.71484 9.52376 6.63509 9.33691 6.47559C9.15462 6.31608 9.06348 6.09049 9.06348 5.79883C9.06348 5.53451 9.1569 5.31803 9.34375 5.14941C9.53516 4.97624 9.75618 4.88965 10.0068 4.88965Z\"\n        />\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M10 0C15.5228 0 20 4.47715 20 10C20 15.5228 15.5228 20 10 20C4.47715 20 0 15.5228 0 10C0 4.47715 4.47715 0 10 0ZM10 1.7998C5.47126 1.7998 1.7998 5.47126 1.7998 10C1.7998 14.5287 5.47126 18.2002 10 18.2002C14.5287 18.2002 18.2002 14.5287 18.2002 10C18.2002 5.47126 14.5287 1.7998 10 1.7998Z\"\n        />\n    </symbol>\n    <symbol id=\"settingsIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12 8C14.2091 8 16 9.79086 16 12C16 14.2091 14.2091 16 12 16C9.79086 16 8 14.2091 8 12C8 9.79086 9.79086 8 12 8ZM12 9.7998C10.785 9.7998 9.7998 10.785 9.7998 12C9.7998 13.215 10.785 14.2002 12 14.2002C13.215 14.2002 14.2002 13.215 14.2002 12C14.2002 10.785 13.215 9.7998 12 9.7998Z\"\n        />\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M12.7119 2.2002C13.1961 2.20028 13.6296 2.49055 13.8164 2.93066L13.8506 3.02051L14.3652 4.56641C14.7875 4.70091 15.1932 4.87075 15.5801 5.07129L17.042 4.3418L17.1299 4.30176C17.5436 4.13502 18.017 4.21245 18.3564 4.50195L18.4268 4.56641L19.4336 5.57324C19.7985 5.93836 19.8889 6.49621 19.6582 6.95801L18.9268 8.41895C19.1274 8.80592 19.2971 9.21159 19.4316 9.63379L20.9795 10.1504C21.4693 10.3138 21.7997 10.7717 21.7998 11.2881V12.7119C21.7997 13.2284 21.4695 13.6873 20.9795 13.8506L19.4316 14.3652C19.2971 14.7875 19.1274 15.1932 18.9268 15.5801L19.6582 17.042C19.8889 17.5038 19.7985 18.0616 19.4336 18.4268L18.4268 19.4336C18.0616 19.7985 17.5038 19.8889 17.042 19.6582L15.5801 18.9268C15.1932 19.1274 14.7875 19.2971 14.3652 19.4316L13.8506 20.9795C13.6873 21.4695 13.2284 21.7997 12.7119 21.7998H11.2881C10.7717 21.7997 10.3138 21.4693 10.1504 20.9795L9.63379 19.4316C9.21159 19.2971 8.80592 19.1274 8.41895 18.9268L6.95801 19.6582C6.49621 19.8889 5.93836 19.7985 5.57324 19.4336L4.56641 18.4268C4.20146 18.0617 4.1112 17.5038 4.3418 17.042L5.07129 15.5801C4.87075 15.1932 4.70091 14.7875 4.56641 14.3652L3.02051 13.8506C2.53057 13.6873 2.20029 13.2283 2.2002 12.7119V11.2881C2.20024 10.7718 2.53076 10.3139 3.02051 10.1504L4.56641 9.63379C4.70094 9.21149 4.86966 8.80498 5.07031 8.41797L4.3418 6.95801C4.11113 6.49617 4.20145 5.93834 4.56641 5.57324L5.57324 4.56641C5.93834 4.20145 6.49617 4.11113 6.95801 4.3418L8.41797 5.07031C8.80498 4.86966 9.21149 4.70094 9.63379 4.56641L10.1504 3.02051L10.1836 2.92969C10.3706 2.49001 10.8042 2.20023 11.2881 2.2002H12.7119ZM11.0186 5.4707L10.8809 5.88477L10.458 5.99316C9.88479 6.13982 9.34317 6.36768 8.84473 6.66309L8.46875 6.88477L8.0791 6.69043L6.50098 5.90137L5.90137 6.50098L6.69043 8.0791L6.88477 8.46875L6.66309 8.84473C6.36768 9.34317 6.13982 9.88479 5.99316 10.458L5.88477 10.8809L5.4707 11.0186L3.7998 11.5762V12.4229L5.4707 12.9805L5.88477 13.1182L5.99316 13.541C6.13969 14.1141 6.36763 14.6556 6.66309 15.1543L6.88477 15.5303L6.69043 15.9199L5.90137 17.498L6.50098 18.0977L8.0791 17.3086L8.46875 17.1133L8.84473 17.3359C9.34314 17.6314 9.88463 17.8591 10.458 18.0059L10.8809 18.1143L11.0186 18.5283L11.5771 20.2002H12.4229L13.1182 18.1143L13.541 18.0059C14.1143 17.8593 14.6556 17.6314 15.1543 17.3359L15.5303 17.1143L15.9199 17.3086L17.498 18.0977L18.0977 17.498L17.3086 15.9199L17.1143 15.5303L17.3359 15.1543C17.6314 14.6556 17.8593 14.1143 18.0059 13.541L18.1143 13.1182L20.2002 12.4229V11.5762L18.1143 10.8809L18.0059 10.458C17.8591 9.88463 17.6314 9.34314 17.3359 8.84473L17.1133 8.46875L17.3086 8.0791L18.0977 6.50098L17.498 5.90137L15.9199 6.69043L15.5303 6.88477L15.1543 6.66309C14.6556 6.36763 14.1141 6.13969 13.541 5.99316L13.1182 5.88477L12.9805 5.4707L12.4229 3.7998H11.5762L11.0186 5.4707Z\"\n        />\n    </symbol>\n    <symbol id=\"enterFullscreenIcon\" viewBox=\"0 0 24 24\">\n        <path\n            d=\"M3 14.7002C3.49693 14.7002 3.90018 15.1027 3.90039 15.5996V20C3.90039 20.0552 3.94477 20.0996 4 20.0996H8.40039C8.89727 20.0998 9.2998 20.5031 9.2998 21C9.2998 21.4969 8.89727 21.9002 8.40039 21.9004H4C2.95066 21.9004 2.09961 21.0493 2.09961 20V15.5996C2.09982 15.1027 2.50307 14.7002 3 14.7002Z\"\n        />\n        <path\n            d=\"M21 14.7002C21.4969 14.7002 21.9002 15.1027 21.9004 15.5996V20C21.9004 21.0493 21.0493 21.9004 20 21.9004H15.5996C15.1027 21.9002 14.7002 21.4969 14.7002 21C14.7002 20.5031 15.1027 20.0998 15.5996 20.0996H20C20.0552 20.0996 20.0996 20.0552 20.0996 20V15.5996C20.0998 15.1027 20.5031 14.7002 21 14.7002Z\"\n        />\n        <path\n            d=\"M8.40039 2.09961C8.89727 2.09982 9.2998 2.50307 9.2998 3C9.2998 3.49693 8.89727 3.90018 8.40039 3.90039H4C3.94477 3.90039 3.90039 3.94477 3.90039 4V8.40039C3.90018 8.89727 3.49693 9.2998 3 9.2998C2.50307 9.2998 2.09982 8.89727 2.09961 8.40039V4C2.09961 2.95066 2.95066 2.09961 4 2.09961H8.40039Z\"\n        />\n        <path\n            d=\"M20 2.09961C21.0493 2.09961 21.9004 2.95066 21.9004 4V8.40039C21.9002 8.89727 21.4969 9.2998 21 9.2998C20.5031 9.2998 20.0998 8.89727 20.0996 8.40039V4C20.0996 3.94477 20.0552 3.90039 20 3.90039H15.5996C15.1027 3.90018 14.7002 3.49693 14.7002 3C14.7002 2.50307 15.1027 2.09982 15.5996 2.09961H20Z\"\n        />\n    </symbol>\n    <symbol id=\"supersplatIcon\" viewBox=\"64 64 384 384\">\n        <path\n            fill=\"#F26722\"\n            d=\"M129.83,217c9.75,0,17.64-7.9,17.64-17.64s-7.9-17.64-17.64-17.64-17.64,7.9-17.64,17.64,7.9,17.64,17.64,17.64Z\"\n        />\n        <path\n            fill=\"#F26722\"\n            d=\"M388.74,253.94c-12.46,0-22.57,10.11-22.57,22.57s10.11,22.57,22.57,22.57,22.57-10.11,22.57-22.57-10.11-22.57-22.57-22.57h0Z\"\n        />\n        <path\n            fill=\"#F26722\"\n            d=\"M345.26,161.1h.02c.37-.05.65-.22.97-.33,16.78-2.32,29.75-16.57,29.75-33.99,0-19.04-15.43-34.46-34.46-34.46s-34.46,15.43-34.46,34.46c0,4.29.88,8.35,2.32,12.14.04.12-.01.25.04.38,10.55,29.18-22.33,23.62-39.07,20.74-.49-.09-.88-.07-1.32-.11-4.27-.56-8.59-.97-13.03-.97-53.93,0-97.64,43.71-97.64,97.64,0,9.84,1.48,19.32,4.2,28.28.04.1,0,.17.05.27,8.97,30.15-14.83,25.49-25.52,25.69-1.04-.13-2.09-.32-3.18-.32-13.51,0-24.45,10.94-24.45,24.45s10.94,24.45,24.45,24.45c11.69,0,21.44-8.22,23.85-19.19h.02c6.31-26.57,25.9-18.02,31.15-12.67.2.2.4.26.59.42,17.44,16.25,40.75,26.26,66.47,26.26.67,0,1.34-.09,2.01-.1.66.01,1.31.04,2.04.04,9.7-.04,17.82,10.91,4.94,29.68h.13c-4.42,6.01-7.1,13.36-7.1,21.41,0,20.09,16.29,36.39,36.39,36.39s36.39-16.29,36.39-36.39c0-15.4-9.61-28.49-23.12-33.81-.32-.15-.61-.29-.98-.45-12.28-4.94-25.43-17.69-6.89-27.1l-.04-.1c31.93-16.06,53.88-49.02,53.88-87.2,0-21.15-6.8-40.68-18.23-56.66-.13-.23-.23-.47-.44-.74-23.15-31.67-2.37-36.07,10.3-38.09h-.01Z\"\n        />\n        <path\n            fill=\"#fff\"\n            d=\"M230.79,284.71c0,7.95-6.44,14.38-14.38,14.38s-14.38-6.44-14.38-14.38v-22.95c0-7.95,6.44-14.38,14.38-14.38s14.38,6.44,14.38,14.38v22.95Z\"\n        />\n        <path\n            fill=\"#fff\"\n            d=\"M309.78,284.71c0,7.95-6.44,14.38-14.38,14.38s-14.38-6.44-14.38-14.38v-22.95c0-7.95,6.44-14.38,14.38-14.38s14.38,6.44,14.38,14.38v22.95Z\"\n        />\n    </symbol>\n    <symbol id=\"keyboardIcon\" viewBox=\"0 0 24 24\">\n        <path\n            fill-rule=\"evenodd\"\n            clip-rule=\"evenodd\"\n            d=\"M4 5.5h16a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H4A2.5 2.5 0 0 1 1.5 16V8A2.5 2.5 0 0 1 4 5.5Zm0 1.8a.7.7 0 0 0-.7.7v8c0 .39.31.7.7.7h16a.7.7 0 0 0 .7-.7V8a.7.7 0 0 0-.7-.7H4Z\"\n        />\n        <path d=\"M5 9h2v2H5zM8.5 9h2v2h-2zM12 9h2v2h-2zM15.5 9h2v2h-2zM7 13h10v2H7z\" />\n    </symbol>\n    <symbol id=\"closeIcon\" viewBox=\"0 0 24 24\">\n        <path d=\"M6 6l12 12M18 6L6 18\" />\n    </symbol>\n    <symbol id=\"chevronLeftIcon\" viewBox=\"0 0 24 24\">\n        <path d=\"M15 19l-7-7 7-7\" />\n    </symbol>\n    <symbol id=\"chevronRightIcon\" viewBox=\"0 0 24 24\">\n        <path d=\"M9 5l7 7-7 7\" />\n    </symbol>\n    <symbol id=\"exitFullscreenIcon\" viewBox=\"0 0 24 24\">\n        <path\n            d=\"M8 15.0996C8.49706 15.0996 8.90039 15.5029 8.90039 16V21C8.90039 21.4971 8.49706 21.9004 8 21.9004C7.50294 21.9004 7.09961 21.4971 7.09961 21V16.9004H3C2.50294 16.9004 2.09961 16.4971 2.09961 16C2.09961 15.5029 2.50294 15.0996 3 15.0996H8Z\"\n        />\n        <path\n            d=\"M21 15.0996C21.4971 15.0996 21.9004 15.5029 21.9004 16C21.9004 16.4971 21.4971 16.9004 21 16.9004H16.9004V21C16.9004 21.4971 16.4971 21.9004 16 21.9004C15.5029 21.9004 15.0996 21.4971 15.0996 21V16C15.0996 15.5029 15.5029 15.0996 16 15.0996H21Z\"\n        />\n        <path\n            d=\"M8 2.09961C8.49706 2.09961 8.90039 2.50294 8.90039 3V8C8.90039 8.49706 8.49706 8.90039 8 8.90039H3C2.50294 8.90039 2.09961 8.49706 2.09961 8C2.09961 7.50294 2.50294 7.09961 3 7.09961H7.09961V3C7.09961 2.50294 7.50294 2.09961 8 2.09961Z\"\n        />\n        <path\n            d=\"M16 2.09961C16.4971 2.09961 16.9004 2.50294 16.9004 3V7.09961H21C21.4971 7.09961 21.9004 7.50294 21.9004 8C21.9004 8.49706 21.4971 8.90039 21 8.90039H16C15.5029 8.90039 15.0996 8.49706 15.0996 8V3C15.0996 2.50294 15.5029 2.09961 16 2.09961Z\"\n        />\n    </symbol>\n</svg>\n";
 
 /**
  * Creates a figure-8 (lemniscate / infinity sign) camera animation track.
@@ -111336,13 +111600,15 @@ class FrameGate {
     }
 }
 
-// Browser integration shared by the built-in controls and embedding hosts.
-const initFullscreen = ({ root, state, events }) => {
-    const native = !!(root.requestFullscreen && document.exitFullscreen);
+// Browser integration shared by the built-in controls and embedding hosts. Native fullscreen
+// takes the host's container rather than the viewer's root, so whatever the host shows over the
+// viewer in that container (its own info panel, a badge) stays visible.
+const initFullscreen = ({ container, state, events }) => {
+    const native = !!(container.requestFullscreen && document.exitFullscreen);
     let destroyed = false;
     const update = () => {
         if (!destroyed)
-            state.isFullscreen = document.fullscreenElement === root;
+            state.isFullscreen = document.fullscreenElement === container;
     };
     if (native) {
         document.addEventListener('fullscreenchange', update);
@@ -111351,7 +111617,7 @@ const initFullscreen = ({ root, state, events }) => {
     const exit = async () => {
         if (native) {
             // Never close another viewer's (or the host page's) fullscreen element.
-            if (document.fullscreenElement === root)
+            if (document.fullscreenElement === container)
                 await document.exitFullscreen();
             update();
         }
@@ -111362,7 +111628,7 @@ const initFullscreen = ({ root, state, events }) => {
     };
     const request = async () => {
         if (native) {
-            await root.requestFullscreen();
+            await container.requestFullscreen();
             // A request may finish after destruction. Release only our own element.
             if (destroyed)
                 await exit();
@@ -111392,8 +111658,9 @@ const initFullscreen = ({ root, state, events }) => {
             destroyed = true;
             document.removeEventListener('fullscreenchange', update);
             cancel.off();
+            // the container outlives the viewer, so leave fullscreen explicitly
             void exit().catch(() => {
-                /* removing the root also leaves native fullscreen */
+                /* browser rejected the exit */
             });
             state.isFullscreen = false;
         }
@@ -111487,7 +111754,7 @@ class ModeShortcuts {
             case 'g':
                 state.gamingControls = !state.gamingControls;
                 break;
-            // H the controls panel, Shift+H the info panel. Shift is read from the event, so
+            // H the controls panel, Shift+H its global page. Shift is read from the event, so
             // caps lock does not swap them
             case 'h':
             case 'H':
@@ -112844,14 +113111,6 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const NUM_SAMPLES = 12;
 const BASE_OUTER_RADIUS = 0.2;
 const INNER_OUTER_RATIO = 0.17 / 0.2;
-// Screen-space diameter (in CSS pixels) used for both hover and target
-// rings when the scene isn't walk-sized. Walk-sized scenes render
-// world-space (BASE_OUTER_RADIUS) so the ring orients to the surface and
-// reads as a physical footprint; smaller scenes (or no collision) fall
-// back to a fixed pixel size, which keeps the ring legible when 0.2 world
-// units would eat too much of the scene. Selection happens in
-// screenPixelsForRing(), keyed on state.walkAllowed.
-const SCREEN_OUTER_PIXELS = 48;
 const BEZIER_K = 1 / 6;
 const NORMAL_SMOOTH_FACTOR = 0.25;
 const NORMAL_SNAP_ANGLE = Math.PI / 4;
@@ -112895,30 +113154,22 @@ const snapNormal = (nx, ny, nz, out) => {
     }
     return out.copy(best);
 };
+const PINPOINT_RING_RADIUS = 14;
+const PINPOINT_DOT_RADIUS = 3.4;
+const PINPOINT_DOT_HALO_RADIUS = 4.9;
+const PINPOINT_ENTER_MS = 300;
+const PINPOINT_EXIT_MS = 200;
+const PINPOINT_EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+const PINPOINT_EASE_IN = 'cubic-bezier(0.55, 0.055, 0.675, 0.19)';
+const prefersReducedMotion = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 const tmpV = new Vec3();
+const tmpView = new Vec3();
 const tmpScreen = new Vec3();
 const tangent = new Vec3();
 const bitangent = new Vec3();
 const worldPt = new Vec3();
 const up = new Vec3(0, 1, 0);
 const right = new Vec3(1, 0, 0);
-// Compute the world-space radius such that a circle at `pos` projects to a
-// ring of `pixelDiameter` on screen. Used by the no-collision sizing path
-// (see screenPixelsForRing) to keep a constant on-screen diameter
-// regardless of camera distance.
-const worldRadiusForPixels = (camera, canvasHeight, pos, pixelDiameter) => {
-    const cam = camera.camera;
-    if (cam.projection === PROJECTION_ORTHOGRAPHIC) {
-        return (pixelDiameter * cam.orthoHeight) / canvasHeight;
-    }
-    const camPos = camera.getPosition();
-    const dx = pos.x - camPos.x;
-    const dy = pos.y - camPos.y;
-    const dz = pos.z - camPos.z;
-    const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const halfFovTan = Math.tan((cam.fov * Math.PI) / 360);
-    return (pixelDiameter * distance * halfFovTan) / canvasHeight;
-};
 const buildBezierRing = (sx, sy) => {
     const n = sx.length;
     let p = `M${sx[0].toFixed(1)},${sy[0].toFixed(1)}`;
@@ -112938,7 +113189,6 @@ const buildBezierRing = (sx, sy) => {
 class CursorRing {
     path;
     svg;
-    canvas;
     camera;
     smoothing;
     smoothNx = 0;
@@ -112949,9 +113199,8 @@ class CursorRing {
     outerY = new Float64Array(NUM_SAMPLES);
     innerX = new Float64Array(NUM_SAMPLES);
     innerY = new Float64Array(NUM_SAMPLES);
-    constructor(svg, canvas, camera, smoothing) {
+    constructor(svg, camera, smoothing) {
         this.svg = svg;
-        this.canvas = canvas;
         this.camera = camera;
         this.smoothing = smoothing;
         this.path = document.createElementNS(SVGNS, 'path');
@@ -112986,9 +113235,7 @@ class CursorRing {
             outY[i] = tmpScreen.y;
         }
     }
-    // screenPixels: null → world-space ring (fixed world radius, shrinks
-    // with distance); number → constant on-screen diameter in CSS pixels.
-    render(pos, normal, screenPixels) {
+    render(pos, normal) {
         snapNormal(normal.x, normal.y, normal.z, tmpV);
         let nx = tmpV.x;
         let ny = tmpV.y;
@@ -113012,9 +113259,7 @@ class CursorRing {
             this.smoothNz = nz;
             this.hasSmoothedNormal = true;
         }
-        const outerRadius = screenPixels !== null
-            ? worldRadiusForPixels(this.camera, this.canvas.clientHeight || 1, pos, screenPixels)
-            : BASE_OUTER_RADIUS;
+        const outerRadius = BASE_OUTER_RADIUS;
         const innerRadius = outerRadius * INNER_OUTER_RATIO;
         this.projectCircle(pos.x, pos.y, pos.z, nx, ny, nz, outerRadius, this.outerX, this.outerY);
         this.projectCircle(pos.x, pos.y, pos.z, nx, ny, nz, innerRadius, this.innerX, this.innerY);
@@ -113027,23 +113272,175 @@ class CursorRing {
         this.hasSmoothedNormal = false;
     }
 }
+// Screen-space, radially symmetric focus/destination marker for orbit and fly modes.
+// Unlike walk mode's surface-projected footprint ring, this stays a fixed pixel size
+// so it neither dominates close-up geometry nor vanishes on distant fly targets.
+class CursorPinpoint {
+    svg;
+    camera;
+    root;
+    wave;
+    dot;
+    position = new Vec3();
+    visible = false;
+    exiting = false;
+    dotAnim = null;
+    waveAnim = null;
+    exitTimer = null;
+    constructor(svg, camera) {
+        this.svg = svg;
+        this.camera = camera;
+        const root = document.createElementNS(SVGNS, 'g');
+        root.classList.add('sse-pinpoint');
+        root.style.display = 'none';
+        const wave = document.createElementNS(SVGNS, 'g');
+        wave.classList.add('sse-pinpointWave');
+        const waveHalo = document.createElementNS(SVGNS, 'circle');
+        waveHalo.classList.add('sse-pinpointHaloStroke');
+        waveHalo.setAttribute('r', String(PINPOINT_RING_RADIUS));
+        const waveStroke = document.createElementNS(SVGNS, 'circle');
+        waveStroke.classList.add('sse-pinpointFgStroke');
+        waveStroke.setAttribute('r', String(PINPOINT_RING_RADIUS));
+        wave.append(waveHalo, waveStroke);
+        const dot = document.createElementNS(SVGNS, 'g');
+        dot.classList.add('sse-pinpointDot');
+        const dotHalo = document.createElementNS(SVGNS, 'circle');
+        dotHalo.classList.add('sse-pinpointHaloFill');
+        dotHalo.setAttribute('r', String(PINPOINT_DOT_HALO_RADIUS));
+        const dotCore = document.createElementNS(SVGNS, 'circle');
+        dotCore.classList.add('sse-pinpointFgFill');
+        dotCore.setAttribute('r', String(PINPOINT_DOT_RADIUS));
+        dot.append(dotHalo, dotCore);
+        root.append(wave, dot);
+        svg.appendChild(root);
+        this.root = root;
+        this.wave = wave;
+        this.dot = dot;
+    }
+    clearAnimations() {
+        this.dotAnim?.cancel();
+        this.dotAnim = null;
+        this.waveAnim?.cancel();
+        this.waveAnim = null;
+        if (this.exitTimer !== null) {
+            clearTimeout(this.exitTimer);
+            this.exitTimer = null;
+        }
+    }
+    show(pos, mode) {
+        this.clearAnimations();
+        this.position.copy(pos);
+        this.visible = true;
+        this.exiting = false;
+        this.svg.style.display = '';
+        this.root.style.display = '';
+        // project before starting animations so the first painted frame sits at the target
+        this.update();
+        if (prefersReducedMotion() || typeof this.dot.animate !== 'function') {
+            this.dot.style.opacity = '1';
+            this.dot.style.transform = 'none';
+            this.wave.style.opacity = '0';
+            return;
+        }
+        this.dot.style.opacity = '';
+        this.dot.style.transform = '';
+        this.wave.style.opacity = '';
+        this.dotAnim = this.dot.animate([
+            { opacity: 0, transform: 'scale(0.84)' },
+            { opacity: 1, transform: 'scale(1)' }
+        ], {
+            duration: Math.round(PINPOINT_ENTER_MS * 0.65),
+            easing: PINPOINT_EASE_OUT,
+            fill: 'forwards'
+        });
+        if (mode === 'fly') {
+            this.waveAnim = this.wave.animate([
+                { opacity: 0.9, transform: 'scale(0.62)', offset: 0 },
+                { opacity: 0, transform: 'scale(1.44)', offset: 0.48 },
+                { opacity: 0, transform: 'scale(1.44)', offset: 1 }
+            ], {
+                duration: Math.round(PINPOINT_ENTER_MS * 3.4),
+                easing: PINPOINT_EASE_OUT,
+                iterations: Infinity
+            });
+        }
+        else {
+            this.waveAnim = this.wave.animate([
+                { opacity: 0.95, transform: 'scale(0.64)' },
+                { opacity: 0, transform: 'scale(1.42)' }
+            ], {
+                duration: Math.round(PINPOINT_ENTER_MS * 1.25),
+                easing: PINPOINT_EASE_OUT,
+                fill: 'forwards'
+            });
+        }
+    }
+    update() {
+        if (!this.visible) {
+            return;
+        }
+        const cam = this.camera.camera;
+        cam.viewMatrix.transformPoint(this.position, tmpView);
+        if (tmpView.z >= 0) {
+            this.root.style.visibility = 'hidden';
+            return;
+        }
+        cam.worldToScreen(this.position, tmpScreen);
+        this.root.style.visibility = 'visible';
+        this.root.style.transform = `translate3d(${tmpScreen.x.toFixed(2)}px, ${tmpScreen.y.toFixed(2)}px, 0)`;
+    }
+    release() {
+        if (!this.visible || this.exiting) {
+            return;
+        }
+        if (prefersReducedMotion() || typeof this.dot.animate !== 'function') {
+            this.hide();
+            return;
+        }
+        this.exiting = true;
+        this.waveAnim?.cancel();
+        this.waveAnim = null;
+        this.wave.style.opacity = '0';
+        this.dotAnim?.cancel();
+        this.dotAnim = this.dot.animate([
+            { opacity: 1, transform: 'scale(1)' },
+            { opacity: 0, transform: 'scale(0.84)' }
+        ], {
+            duration: PINPOINT_EXIT_MS,
+            easing: PINPOINT_EASE_IN,
+            fill: 'forwards'
+        });
+        this.exitTimer = setTimeout(() => {
+            this.hide();
+        }, PINPOINT_EXIT_MS);
+    }
+    hide() {
+        this.clearAnimations();
+        this.visible = false;
+        this.exiting = false;
+        this.root.style.display = 'none';
+    }
+    destroy() {
+        this.clearAnimations();
+        this.root.remove();
+    }
+}
 class NavCursor {
     svg;
     captureMarker;
     hoverRing;
     targetRing;
+    targetPinpoint;
     camera;
     // Settable after construction: the viewer reveals the scene before the collision data has
-    // downloaded, so this arrives late. Ring sizing reads `state.walkAllowed` live, so only the
-    // pick path needs updating here.
+    // downloaded, so this arrives late.
     collision;
     canvas;
-    state;
     app;
     onPrerender;
     // True when the hover ring should track the pointer. Only walk mode
     // (with mouse navigation, not gaming controls) shows the hover ring;
-    // fly/orbit only show the target ring on click.
+    // fly/orbit only show the target pinpoint on click.
     hoverActive = false;
     navigating = false;
     targetPos = null;
@@ -113059,9 +113456,9 @@ class NavCursor {
         this.camera = camera;
         this.collision = collision;
         this.canvas = app.graphicsDevice.canvas;
-        this.state = state;
         this.app = app;
         this.svg = document.createElementNS(SVGNS, 'svg');
+        this.svg.classList.add('sse-navCursor');
         this.svg.style.cssText =
             'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:visible';
         // in the scene layer, over the scene and beneath the ui, and first in it so the
@@ -113078,8 +113475,9 @@ class NavCursor {
         this.captureMarker.setAttribute('stroke-width', '2');
         this.captureMarker.style.display = 'none';
         this.svg.appendChild(this.captureMarker);
-        this.hoverRing = new CursorRing(this.svg, this.canvas, camera, true);
-        this.targetRing = new CursorRing(this.svg, this.canvas, camera, false);
+        this.hoverRing = new CursorRing(this.svg, camera, true);
+        this.targetRing = new CursorRing(this.svg, camera, false);
+        this.targetPinpoint = new CursorPinpoint(this.svg, camera);
         this.svg.style.display = 'none';
         this.onPointerMove = (e) => {
             if (e.pointerType === 'touch' || e.buttons) {
@@ -113108,7 +113506,7 @@ class NavCursor {
             this.hoverRing.hide();
             if (this.targetMode && this.targetMode !== state.cameraMode) {
                 this.navigating = false;
-                this.clearTarget();
+                this.clearTarget(true);
             }
         };
         events.on('cameraMode:changed', updateActive);
@@ -113148,27 +113546,31 @@ class NavCursor {
         app.on('prerender', this.onPrerender);
         updateActive();
     }
-    // Ring sizing is per-scene: walk-sized scenes (collision present and
-    // bbox large enough — same predicate as walk mode) get world-space
-    // rings, which read as physical footprints on the surface with visible
-    // orientation. Smaller scenes or scenes without collision use a fixed
-    // screen-pixel ring — 0.2 world units would dominate a small scene,
-    // and the pick already falls back to splat depth without collision.
-    screenPixelsForRing() {
-        return this.state.walkAllowed ? null : SCREEN_OUTER_PIXELS;
-    }
     setTarget(pos, normal, mode) {
         this.targetPos = pos.clone();
         this.targetNormal = normal.clone();
         this.targetMode = mode;
         this.hoverRing.hide();
-        this.targetRing.hide();
+        if (mode === 'walk') {
+            this.targetPinpoint.hide();
+            this.targetRing.hide();
+        }
+        else {
+            this.targetRing.hide();
+            this.targetPinpoint.show(pos, mode);
+        }
     }
-    clearTarget() {
+    clearTarget(immediate = false) {
         this.targetPos = null;
         this.targetNormal = null;
         this.targetMode = null;
         this.targetRing.hide();
+        if (immediate) {
+            this.targetPinpoint.hide();
+        }
+        else {
+            this.targetPinpoint.release();
+        }
     }
     pickCollision(offsetX, offsetY) {
         if (!this.collision) {
@@ -113201,24 +113603,34 @@ class NavCursor {
             this.hoverRing.hide();
             return;
         }
-        this.hoverRing.render(target.position, target.normal, this.screenPixelsForRing());
+        this.hoverRing.render(target.position, target.normal);
     }
     updateTarget() {
         if (!this.targetPos || !this.targetNormal || !this.targetMode) {
+            // keep projecting the pinpoint during its exit fade so it stays locked to 3D space
+            this.targetPinpoint.update();
             return;
         }
         const camPos = this.camera.getPosition();
         const dist = camPos.distance(this.targetPos);
-        if (this.targetMode !== 'orbit' && dist < 2.0) {
-            this.targetRing.hide();
+        if (this.targetMode === 'walk') {
+            if (dist < 2.0) {
+                this.targetRing.hide();
+                return;
+            }
+            this.targetRing.render(this.targetPos, this.targetNormal);
             return;
         }
-        this.targetRing.render(this.targetPos, this.targetNormal, this.screenPixelsForRing());
+        if (this.targetMode === 'fly' && dist < 2.0) {
+            this.targetPinpoint.release();
+        }
+        this.targetPinpoint.update();
     }
     destroy() {
         this.app.off('prerender', this.onPrerender);
         this.canvas.removeEventListener('pointermove', this.onPointerMove);
         this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
+        this.targetPinpoint.destroy();
         this.svg.remove();
     }
 }
@@ -115363,7 +115775,8 @@ const resolveConfig = (options) => ({
     heatmap: options.heatmap ?? false,
     debug: options.debug ?? false,
     lang: options.lang,
-    exposeGlobals: options.exposeGlobals ?? false
+    exposeGlobals: options.exposeGlobals ?? false,
+    onInfo: options.onInfo
 });
 const createViewer = async (options) => {
     const { container } = options;
@@ -115440,6 +115853,7 @@ const createViewer = async (options) => {
         camera,
         renderer,
         root,
+        container,
         localize,
         quality
     };

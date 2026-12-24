@@ -1,5 +1,7 @@
-SuperSplat Viewer bundle — version 1.43.2 (PlayCanvas engine 2.24.1), installed 13 Nov 2026.
-Source: the open-source @playcanvas/supersplat-viewer package (MIT), unmodified.
+SuperSplat Viewer bundle — version 1.44.0 (PlayCanvas engine 2.24.3), installed 24 Dec 2026.
+Source: the open-source @playcanvas/supersplat-viewer package (MIT), with one change in index.js:
+the camera's far clip is 20 km (search for "ATU archive"), so large site scans aren't cut off.
+Reapply that line after an upgrade.
 
 Files that belong to the viewer (replace ALL of them together when upgrading):
   index.html  index.js  index.css  gsaf-decoder.wasm  zstd-decoder.wasm

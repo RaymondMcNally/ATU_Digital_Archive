@@ -6,17 +6,19 @@
   --sse-text-darkest: #666;
   --sse-accent: #f60;
   --sse-grip: #ffaf50;
+  --sse-loading-track: var(--sse-text-light);
   --sse-bkg: #000;
   --sse-bkg-dark: #282828;
   --sse-bkg-darkest: #141414;
   --sse-bkg-light: #444;
+  --sse-font: 'Arial', sans-serif;
   --canvas-opacity: 1;
   position: relative;
   width: 100%;
   height: 100%;
   overflow: hidden;
   isolation: isolate;
-  font-family: "Arial", sans-serif;
+  font-family: var(--sse-font);
   -moz-user-select: none;
        user-select: none;
   -webkit-user-select: none;
@@ -51,6 +53,7 @@
   -webkit-appearance: none;
      -moz-appearance: none;
           appearance: none;
+  font-family: inherit;
 }
 .sse-viewer .sse-hidden {
   display: none !important;
@@ -65,6 +68,39 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+.sse-viewer .sse-navCursor .sse-pinpoint {
+  will-change: transform;
+}
+.sse-viewer .sse-navCursor .sse-pinpoint > g {
+  transform-origin: 0 0;
+  transform-box: view-box;
+}
+.sse-viewer .sse-navCursor .sse-pinpoint .sse-pinpointFgStroke {
+  fill: none;
+  stroke: var(--sse-text-light);
+  stroke-width: 1.75px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.92;
+}
+.sse-viewer .sse-navCursor .sse-pinpoint .sse-pinpointHaloStroke {
+  fill: none;
+  stroke: color-mix(in srgb, var(--sse-bkg) 60%, transparent);
+  stroke-width: 4.15px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sse-viewer .sse-navCursor .sse-pinpoint .sse-pinpointFgFill {
+  fill: var(--sse-text-light);
+  opacity: 0.92;
+}
+.sse-viewer .sse-navCursor .sse-pinpoint .sse-pinpointHaloFill {
+  fill: color-mix(in srgb, var(--sse-bkg) 60%, transparent);
+}
+.sse-viewer .sse-navCursor .sse-pinpoint .sse-pinpointDot,
+.sse-viewer .sse-navCursor .sse-pinpoint .sse-pinpointWave {
+  opacity: 0;
 }
 .sse-viewer .sse-ui {
   position: absolute;
@@ -86,9 +122,9 @@
   height: 20px;
   padding: 0 5px;
   border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-bottom-color: rgba(255, 255, 255, 0.26);
-  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 14%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--sse-text-light) 26%, transparent);
+  background-color: color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   color: var(--sse-text-light);
   font-family: inherit;
   font-size: 11px;
@@ -119,7 +155,7 @@
 }
 .sse-viewer .sse-panelButton:hover {
   color: var(--sse-text-light);
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: color-mix(in srgb, var(--sse-text-light) 10%, transparent);
 }
 .sse-viewer .sse-panelButton.sse-active {
   color: var(--sse-accent);
@@ -130,55 +166,126 @@
 .sse-viewer .sse-controlsHint {
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
-  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 70px);
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px);
   min-width: 200px;
   max-width: calc(100% - 32px);
+  max-height: calc(100% - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)) - 60px);
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
-  padding: 8px 8px 8px 12px;
+  padding: 12px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   font-size: 12px;
   color: var(--sse-text);
   background-color: color-mix(in srgb, var(--sse-bkg) 50%, transparent);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
 }
-.sse-viewer .sse-controlsHint > .sse-controlsHintHeader {
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter {
+  flex-shrink: 0;
+  padding-left: 8px;
   display: flex;
   align-items: flex-start;
   gap: 8px;
 }
-.sse-viewer .sse-controlsHint > .sse-controlsHintHeader > .sse-controlsHintIcon {
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintIcon {
   width: 20px;
   height: 20px;
   margin-top: 3px;
   flex-shrink: 0;
   fill: var(--sse-text-light);
 }
-.sse-viewer .sse-controlsHint > .sse-controlsHintHeader > .sse-controlsHintTitles {
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles {
   flex-grow: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.sse-viewer .sse-controlsHint > .sse-controlsHintHeader > .sse-controlsHintTitles > .sse-controlsHintTitle {
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTitle {
   line-height: 26px;
   font-size: 13px;
   font-weight: bold;
   color: var(--sse-text-light);
 }
-.sse-viewer .sse-controlsHint > .sse-controlsHintHeader > .sse-controlsHintTitles > .sse-controlsHintSubtitle {
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs {
+  position: relative;
+  align-self: flex-start;
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  height: 26px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--sse-text-light) 6%, transparent);
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--sse-text-light) 14%, transparent);
+  transition: transform 200ms ease;
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs.sse-global::before {
+  transform: translateX(100%);
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs > .sse-controlsHintTab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 0;
+  background-color: transparent;
+  color: var(--sse-text-dark);
+  font-size: 12px;
+  font-weight: bold;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs > .sse-controlsHintTab > .sse-controlsHintTabIcon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  fill: currentColor;
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs > .sse-controlsHintTab:hover, .sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs > .sse-controlsHintTab.sse-active {
+  color: var(--sse-text-light);
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs ~ .sse-controlsHintSubtitle {
+  margin-top: 2px;
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintTabs.sse-hidden ~ .sse-controlsHintSubtitle {
+  margin-top: -5px;
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintSubtitle {
   margin-top: -5px;
   font-size: 11px;
   color: var(--sse-text-dark);
 }
-.sse-viewer .sse-controlsHint > .sse-controlsHintHeader > .sse-controlsHintTitles > .sse-controlsHintSubtitle:empty {
+.sse-viewer .sse-controlsHint > .sse-controlsHintFooter > .sse-controlsHintTitles > .sse-controlsHintSubtitle:empty {
   display: none;
 }
 .sse-viewer .sse-controlsHint > .sse-controlsHintRows {
-  margin-top: 8px;
-  padding: 4px 4px 0 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintRows * {
+  touch-action: pan-y;
+}
+.sse-viewer .sse-controlsHint > .sse-controlsHintRows {
+  margin-bottom: 8px;
+  padding: 0 4px 4px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
 }
 .sse-viewer .sse-controlsHint > .sse-controlsHintRows:empty {
   display: none;
@@ -201,7 +308,7 @@
 .sse-viewer .sse-controlsHint > .sse-controlsHintRows > .sse-divider {
   height: 1px;
   margin: 4px 0;
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: color-mix(in srgb, var(--sse-text-light) 8%, transparent);
 }
 .sse-viewer .sse-controlsHint .sse-mouse {
   display: inline-flex;
@@ -214,16 +321,16 @@
 }
 .sse-viewer .sse-controlsHint .sse-mouse > .sse-mouseIcon > .sse-mouseBody {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.6);
+  stroke: color-mix(in srgb, var(--sse-text-light) 60%, transparent);
   stroke-width: 1.5;
 }
 .sse-viewer .sse-controlsHint .sse-mouse > .sse-mouseIcon > .sse-mouseSplit {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.35);
+  stroke: color-mix(in srgb, var(--sse-text-light) 35%, transparent);
   stroke-width: 1.25;
 }
 .sse-viewer .sse-controlsHint .sse-mouse > .sse-mouseIcon > .sse-mouseActive {
-  fill: rgba(255, 255, 255, 0.85);
+  fill: color-mix(in srgb, var(--sse-text-light) 85%, transparent);
 }
 .sse-viewer .sse-controlsHint .sse-mouse > .sse-dragIcon {
   width: 12px;
@@ -245,8 +352,8 @@
   padding: 1px 7px;
   box-sizing: border-box;
   border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 14%, transparent);
+  background-color: color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   color: var(--sse-text-light);
   font-size: 11px;
   text-align: right;
@@ -254,38 +361,6 @@
 .sse-viewer .sse-controlsHint .sse-or {
   font-size: 11px;
   color: var(--sse-text-darkest);
-}
-.sse-viewer {
-  /* branding link for third-party embeds */
-}
-.sse-viewer .sse-viewerBranding {
-  position: absolute;
-  top: max(16px, env(safe-area-inset-top));
-  left: max(16px, env(safe-area-inset-left));
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 150ms ease;
-  color: var(--sse-text);
-}
-.sse-viewer .sse-viewerBranding:hover {
-  color: var(--sse-text-light);
-}
-.sse-viewer .sse-viewerBranding > svg {
-  height: 16px;
-  width: auto;
-  flex-shrink: 0;
-  padding: 8px;
-  border-radius: 6px;
-  background-color: rgba(0, 0, 0, 0.3);
-}
-.sse-viewer .sse-viewerBranding > span {
-  font-size: 14px;
-  font-weight: bold;
-  text-shadow: -1px -1px 0 rgba(0, 0, 0, 0.4), 1px -1px 0 rgba(0, 0, 0, 0.4), -1px 1px 0 rgba(0, 0, 0, 0.4), 1px 1px 0 rgba(0, 0, 0, 0.4);
 }
 .sse-viewer {
   /* poster */
@@ -319,7 +394,7 @@
   font-size: 18px;
   color: var(--sse-text-light);
   text-align: center;
-  text-shadow: 0 0 4px rgba(0, 0, 0, 0.5);
+  text-shadow: 0 0 4px color-mix(in srgb, var(--sse-bkg) 50%, transparent);
 }
 .sse-viewer .sse-loadingWrap > .sse-loadingBar {
   width: 100%;
@@ -359,7 +434,7 @@
 .sse-viewer .sse-controlsWrap > .sse-timelineContainer > .sse-line {
   width: 100%;
   height: 50%;
-  border-bottom: 4px solid #d9d9d9;
+  border-bottom: 4px solid color-mix(in srgb, var(--sse-text-light) 85%, var(--sse-bkg));
 }
 .sse-viewer .sse-controlsWrap > .sse-timelineContainer > .sse-handle {
   position: absolute;
@@ -367,7 +442,7 @@
   width: 12px;
   height: 12px;
   transform: translate(-50%, -50%);
-  border: 2px solid #d9d9d9;
+  border: 2px solid color-mix(in srgb, var(--sse-text-light) 85%, var(--sse-bkg));
   border-radius: 50%;
   background-color: var(--sse-grip);
 }
@@ -391,7 +466,7 @@
 .sse-viewer .sse-controlsWrap > .sse-buttonsContainer .sse-buttonGroup {
   display: flex;
   min-width: 0;
-  background-color: rgba(0, 0, 0, 0.3);
+  background-color: color-mix(in srgb, var(--sse-bkg) 30%, transparent);
   border-radius: 6px;
 }
 .sse-viewer .sse-controlsWrap > .sse-buttonsContainer .sse-buttonGroup:not(:has(> :not(.sse-hidden))) {
@@ -426,7 +501,7 @@
 }
 .sse-viewer .sse-controlsWrap > .sse-buttonsContainer .sse-controlButton > svg > g.sse-stroke {
   fill: none;
-  stroke: black;
+  stroke: var(--sse-bkg);
   stroke-width: 2;
   stroke-linejoin: round;
   opacity: 0.4;
@@ -475,10 +550,10 @@
 .sse-viewer .sse-settingsPanel {
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
-  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 70px);
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px);
   padding: 12px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -501,7 +576,7 @@
 .sse-viewer .sse-settingsPanel > .sse-settingsGroup:not(:last-child) {
   padding-bottom: 8px;
   margin-bottom: 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
 }
 .sse-viewer .sse-settingsPanel > .sse-settingsGroup > .sse-settingsRow {
   display: flex;
@@ -514,17 +589,17 @@
   flex-grow: 1;
   height: 34px;
   padding: 0 20px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 10%, transparent);
   border-radius: 8px;
   font-size: 13px;
   cursor: pointer;
   color: var(--sse-text-dark);
-  background-color: rgba(255, 255, 255, 0.04);
+  background-color: color-mix(in srgb, var(--sse-text-light) 4%, transparent);
   transition: background-color 250ms ease, color 250ms ease;
 }
 .sse-viewer .sse-settingsPanel > .sse-settingsGroup > .sse-settingsRow > button:hover {
   color: var(--sse-text-light);
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: color-mix(in srgb, var(--sse-text-light) 10%, transparent);
 }
 .sse-viewer .sse-settingsPanel > .sse-settingsGroup > .sse-settingsRow > div {
   height: 34px;
@@ -541,7 +616,7 @@
   width: 36px;
   height: 20px;
   border-radius: 10px;
-  background-color: rgba(255, 255, 255, 0.15);
+  background-color: color-mix(in srgb, var(--sse-text-light) 15%, transparent);
   position: relative;
   transition: background-color 200ms ease;
 }
@@ -549,7 +624,7 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background-color: #777;
+  background-color: color-mix(in srgb, var(--sse-text-dark) 70%, var(--sse-bkg));
   position: absolute;
   top: 2px;
   left: 2px;
@@ -591,7 +666,7 @@
   top: 12px;
   height: 4px;
   border-radius: 2px;
-  background-color: rgba(255, 255, 255, 0.15);
+  background-color: color-mix(in srgb, var(--sse-text-light) 15%, transparent);
 }
 .sse-viewer .sse-settingsPanel > .sse-settingsGroup > .sse-settingsRow > div.sse-qualityTrack .sse-qualityStop {
   position: absolute;
@@ -600,7 +675,7 @@
   height: 8px;
   margin-left: -4px;
   border-radius: 50%;
-  background-color: #777;
+  background-color: color-mix(in srgb, var(--sse-text-dark) 70%, var(--sse-bkg));
 }
 .sse-viewer .sse-settingsPanel > .sse-settingsGroup > .sse-settingsRow > div.sse-qualityTrack .sse-qualityStop.sse-disabled {
   opacity: 0.25;
@@ -651,7 +726,7 @@
   overflow-y: auto;
   padding: 24px 20px 20px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -695,7 +770,7 @@
 .sse-viewer .sse-infoPanel > .sse-infoPanelContent > .sse-infoGpu {
   padding: 7px 10px;
   border-radius: 8px;
-  background-color: rgba(0, 0, 0, 0.2);
+  background-color: color-mix(in srgb, var(--sse-bkg) 20%, transparent);
   font-size: 12px;
   text-align: center;
   overflow-wrap: anywhere;
@@ -742,31 +817,7 @@
 }
 .sse-viewer .sse-infoPanel > .sse-infoPanelContent > .sse-infoLinks > .sse-infoLink:hover {
   color: var(--sse-text-light);
-  background-color: rgba(255, 255, 255, 0.06);
-}
-.sse-viewer .sse-infoPanel > .sse-infoPanelContent > .sse-infoShortcuts {
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-.sse-viewer .sse-infoPanel > .sse-infoPanelContent > .sse-infoShortcuts > h1 {
-  font-size: 11px;
-  font-weight: bold;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  padding-bottom: 6px;
-  color: var(--sse-accent);
-}
-.sse-viewer .sse-infoPanel > .sse-infoPanelContent > .sse-infoShortcuts > .sse-infoShortcut {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  min-height: 28px;
-  font-size: 12px;
-}
-.sse-viewer .sse-infoPanel > .sse-infoPanelContent > .sse-infoShortcuts > .sse-infoShortcut .sse-keys {
-  display: flex;
-  gap: 3px;
+  background-color: color-mix(in srgb, var(--sse-text-light) 6%, transparent);
 }
 .sse-viewer .sse-joystickBase {
   position: absolute;
@@ -820,7 +871,7 @@
   width: min(360px, 100% - 32px);
   padding: 20px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   color: var(--sse-text);
   background-color: color-mix(in srgb, var(--sse-bkg) 50%, transparent);
   backdrop-filter: blur(20px);
@@ -846,17 +897,17 @@
 .sse-viewer .sse-xrModal > .sse-xrModalContent > .sse-xrModalButtons > button {
   height: 34px;
   padding: 0 20px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 10%, transparent);
   border-radius: 8px;
   font-size: 13px;
   cursor: pointer;
   color: var(--sse-text-dark);
-  background-color: rgba(255, 255, 255, 0.04);
+  background-color: color-mix(in srgb, var(--sse-text-light) 4%, transparent);
   transition: background-color 250ms ease, color 250ms ease;
 }
 .sse-viewer .sse-xrModal > .sse-xrModalContent > .sse-xrModalButtons > button:hover {
   color: var(--sse-text-light);
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: color-mix(in srgb, var(--sse-text-light) 10%, transparent);
 }
 .sse-viewer .sse-xrModal > .sse-xrModalContent > .sse-xrModalButtons > button.sse-xrModalOk {
   color: var(--sse-text-light);
@@ -887,9 +938,8 @@
   margin: 0;
   padding: 24px 40px 24px 32px;
   border-radius: 32px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   cursor: pointer;
-  font-family: inherit;
   font-size: 15px;
   color: var(--sse-text-light);
   background-color: color-mix(in srgb, var(--sse-bkg) 50%, transparent);
@@ -904,7 +954,7 @@
 }
 .sse-viewer .sse-vrPrompt > .sse-vrPromptPill > svg > g.sse-stroke {
   fill: none;
-  stroke: black;
+  stroke: var(--sse-bkg);
   stroke-width: 2;
   stroke-linejoin: round;
   opacity: 0.4;
@@ -927,7 +977,7 @@
   transform: translateX(-50%);
   padding: 12px 20px;
   border-radius: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   pointer-events: none;
   white-space: nowrap;
   font-size: 15px;
@@ -978,12 +1028,12 @@
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.9);
+  border: 2px solid color-mix(in srgb, var(--sse-text-light) 90%, transparent);
   cursor: pointer;
   font-size: 12px;
   font-weight: bold;
   color: var(--sse-text-light);
-  background-color: rgba(0, 0, 0, 0.7);
+  background-color: color-mix(in srgb, var(--sse-bkg) 70%, transparent);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
   transition: opacity 300ms cubic-bezier(0.45, 0, 0.55, 1), border-color 150ms ease, background-color 150ms ease;
 }
@@ -1003,7 +1053,7 @@
   transition: opacity 300ms cubic-bezier(0.45, 0, 0.55, 1), border-color 150ms ease, background-color 150ms ease;
 }
 .sse-viewer .sse-annotations > .sse-annotation {
-  --sse-annotation-bkg: rgba(0, 0, 0, 0.9);
+  --sse-annotation-bkg: color-mix(in srgb, var(--sse-bkg) 90%, transparent);
   position: absolute;
   left: 0;
   top: 0;
@@ -1014,7 +1064,7 @@
   box-sizing: border-box;
   padding: 10px 12px 12px;
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid color-mix(in srgb, var(--sse-text-light) 8%, transparent);
   pointer-events: none;
   font-size: 12px;
   line-height: 1.45;
@@ -1097,18 +1147,18 @@
   align-items: center;
   justify-content: center;
   color: var(--sse-text);
-  background-color: rgba(0, 0, 0, 0.3);
+  background-color: color-mix(in srgb, var(--sse-bkg) 30%, transparent);
 }
 .sse-viewer .sse-annotationNav > button:hover {
   color: var(--sse-text-light);
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: color-mix(in srgb, var(--sse-bkg) 50%, transparent);
 }
 .sse-viewer .sse-annotationNav > button > svg {
   display: block;
 }
 .sse-viewer .sse-annotationNav > button > svg > g.sse-stroke {
   fill: none;
-  stroke: black;
+  stroke: var(--sse-bkg);
   stroke-width: 3;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -1131,7 +1181,7 @@
   gap: 0;
   border-radius: 6px;
   overflow: hidden;
-  background-color: rgba(0, 0, 0, 0.6);
+  background-color: color-mix(in srgb, var(--sse-bkg) 60%, transparent);
 }
 .sse-viewer .sse-annotationNav.sse-desktop > button {
   width: 34px;
@@ -1139,7 +1189,7 @@
   background-color: transparent;
 }
 .sse-viewer .sse-annotationNav.sse-desktop > button:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: color-mix(in srgb, var(--sse-text-light) 10%, transparent);
 }
 .sse-viewer .sse-annotationNav.sse-desktop > .sse-annotationInfo {
   pointer-events: none;
@@ -1162,11 +1212,11 @@
   height: 20px;
   padding: 0 4px;
   border-radius: 10px;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  border: 1.5px solid color-mix(in srgb, var(--sse-text-light) 90%, transparent);
   font-size: 11px;
   font-weight: bold;
   color: var(--sse-text-light);
-  background-color: rgba(0, 0, 0, 0.7);
+  background-color: color-mix(in srgb, var(--sse-bkg) 70%, transparent);
 }
 .sse-viewer .sse-annotationNav.sse-desktop > .sse-annotationInfo > .sse-annotationNavNumber:empty {
   display: none;
@@ -1191,7 +1241,7 @@
   opacity: 0.45;
 }
 .sse-viewer .sse-annotationNav.sse-desktop.sse-unselected > .sse-annotationInfo:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: color-mix(in srgb, var(--sse-text-light) 10%, transparent);
 }
 .sse-viewer .sse-annotationNav.sse-desktop.sse-unselected > .sse-annotationInfo:hover > .sse-annotationNavNumber,
 .sse-viewer .sse-annotationNav.sse-desktop.sse-unselected > .sse-annotationInfo:hover > .sse-annotationNavTitle {
@@ -1213,10 +1263,10 @@
   transform: translateY(-50%);
   width: 44px;
   height: 80px;
-  background-color: rgba(0, 0, 0, 0.3);
+  background-color: color-mix(in srgb, var(--sse-bkg) 30%, transparent);
 }
 .sse-viewer .sse-annotationNav.sse-touch > button:active {
-  background-color: rgba(0, 0, 0, 0.4);
+  background-color: color-mix(in srgb, var(--sse-bkg) 40%, transparent);
 }
 .sse-viewer .sse-annotationNav.sse-touch > .sse-annotationPrev {
   left: max(0px, env(safe-area-inset-left));

@@ -145,12 +145,12 @@
 </div>
 <div id="closed"><div><h2>Proposals are in preparation</h2><p>This part of the Design Archive is not open yet.</p><p><a href="../">Back to the Design Archive</a></p></div></div>
 
-<script type="importmap">{ "imports": { "playcanvas": "https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/build/playcanvas.mjs" } }</script>
+<script type="importmap">{ "imports": { "playcanvas": "https://cdn.jsdelivr.net/npm/playcanvas@2.25.0/build/playcanvas.mjs" } }</script>
 <script type="module">
 import * as pc from 'playcanvas';
 // the same headset controls as the catalogue's viewer: PlayCanvas's own XR navigation and controller scripts
-import { XrNavigation } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-navigation.mjs';
-import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.1/scripts/esm/xr/xr-controllers.mjs';
+import { XrNavigation } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.25.0/scripts/esm/xr/xr-navigation.mjs';
+import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.25.0/scripts/esm/xr/xr-controllers.mjs';
 import { XrPalmMenu, XrArPlacement, XrGrabMove, XrObjectGrab } from '../viewer/xr-viewer-controls.mjs';   // the archive viewer's own headset controls
 import { sharedRoom } from './shared-room.js';
 let SR = null;                                         // the shared room (shared-room.js), set up once the page is ready
