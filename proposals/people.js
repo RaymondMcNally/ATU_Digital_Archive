@@ -8,7 +8,8 @@
 //           so a walker reaching the end of one may carry on along the next; otherwise they fade out at the end
 //           and someone new sets out elsewhere.
 // Walkers keep to the left of the path (as on Irish footpaths), sometimes walk in pairs, and now and then stop
-// to look at the view. They are simple figures, not people from the scan, so they read as an indication of use.
+// to look at the view. They are made of Gaussian splats generated here (no files), so they sit in the scan like the
+// cars cut from it, but they are invented figures, not people from the scan.
 // The page plays a footstep for walkers close to the listener when the sound is on (see index.html).
 
 const SHIRTS = [[.12, .16, .28], [.08, .08, .09], [.35, .36, .38], [.55, .12, .12], [.26, .32, .2], [.66, .58, .45], [.17, .35, .5], [.75, .72, .66], [.42, .2, .32], [.85, .55, .15], [.2, .45, .42]];
@@ -19,33 +20,83 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 export function createPeople(pc, app, parent) {
-  const mats = new Map();
-  const mat = (c) => {
-    const k = c.join(',');
-    if (!mats.has(k)) { const m = new pc.StandardMaterial(); m.diffuse = new pc.Color(...c); m.gloss = 0.15; m.metalness = 0; m.useMetalness = true; m.update(); mats.set(k, m); }
-    return mats.get(k);
-  };
-  const part = (p, type, m, pos, sc) => { const e = new pc.Entity(); e.addComponent('render', { type, material: m, castShadows: false, receiveShadows: false }); e.setLocalPosition(...pos); e.setLocalScale(...sc); p.addChild(e); return e; };
+  // ---------------------------------------------------------------- people as Gaussian splats
+  // Each person is made of splats (not meshes), so they draw like the scan and the cars cut from it: soft edges,
+  // muted colour, light baked in from the sky, and a soft contact shadow on the ground. Body, legs and arms are
+  // separate splat sets on hinges, so they can walk.
+  const C0 = 0.28209479177387814, logit = (a) => Math.log(a / (1 - a)), resources = [];
+  const muted = (c, k = 0.8) => { const g = (c[0] + c[1] + c[2]) / 3; return c.map((v) => g + (v - g) * k); };
+  const LIGHT = (() => { const l = [0.35, 1, 0.25], n = Math.hypot(...l); return l.map((v) => v / n); })();
+  function shade(c, n, y, tall) {                      // sky light from above, a little darker low down and at the sides
+    const d = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
+    const k = (0.5 + 0.5 * d) * (0.78 + 0.22 * Math.min(1, Math.max(0, y / tall))) * (0.94 + Math.random() * 0.12);
+    return c.map((v) => Math.min(1, v * k));
+  }
+  function resourceOf(S) {                             // S: [{ p, s: [sx, sy, sz], c: [r, g, b], a }]
+    const n = S.length, f = () => new Float32Array(n), x = f(), y = f(), z = f(), r0 = f(), r1 = f(), r2 = f(), r3 = f(), s0 = f(), s1 = f(), s2 = f(), op = f(), d0 = f(), d1 = f(), d2 = f();
+    S.forEach((q, i) => {
+      x[i] = q.p[0]; y[i] = q.p[1]; z[i] = q.p[2]; r0[i] = 1; r1[i] = r2[i] = r3[i] = 0;
+      s0[i] = Math.log(q.s[0]); s1[i] = Math.log(q.s[1]); s2[i] = Math.log(q.s[2]); op[i] = logit(Math.min(0.995, Math.max(0.005, q.a)));
+      d0[i] = (q.c[0] - 0.5) / C0; d1[i] = (q.c[1] - 0.5) / C0; d2[i] = (q.c[2] - 0.5) / C0;
+    });
+    const props = Object.entries({ x, y, z, rot_0: r0, rot_1: r1, rot_2: r2, rot_3: r3, scale_0: s0, scale_1: s1, scale_2: s2, opacity: op, f_dc_0: d0, f_dc_1: d1, f_dc_2: d2 })
+      .map(([name, storage]) => ({ type: 'float', name, storage, byteSize: 4 }));
+    const data = new pc.GSplatData([{ name: 'vertex', count: n, properties: props }]);
+    const res = new pc.GSplatResource(app.graphicsDevice, data); resources.push(res); return res;
+  }
+  const SP = 0.032, R = 0.03;                          // spacing of the splats over a surface, and their size
+  const count = (area) => Math.max(12, Math.round(area / (SP * SP)));
+  function tube(S, rx, rz, y0, y1, c, tall, oy = 0, ox = 0, oz = 0) {   // an elliptic tube from y0 down to y1 (y0 > y1)
+    const h = y0 - y1, n = count(Math.PI * (rx + rz) * h);
+    for (let i = 0; i < n; i++) {
+      const t = Math.random() * 2 * Math.PI, y = y1 + Math.random() * h, nx = Math.cos(t) / rx, nz = Math.sin(t) / rz, L = Math.hypot(nx, nz);
+      const nn = [nx / L, 0, nz / L], p = [ox + rx * Math.cos(t), y, oz + rz * Math.sin(t)];
+      S.push({ p, s: [R, R * 1.25, R], c: shade(c, nn, y + oy, tall), a: 0.82 + Math.random() * 0.15 });
+    }
+  }
+  function blob(S, rx, ry, rz, cy, c, tall, pick, cx = 0, cz = 0) {   // an ellipsoid; pick(n) may choose another colour
+    const n = count(4 * Math.PI * Math.pow((rx * ry + ry * rz + rx * rz) / 3, 1));
+    for (let i = 0; i < n; i++) {
+      const u = Math.random() * 2 - 1, t = Math.random() * 2 * Math.PI, w = Math.sqrt(1 - u * u), d = [w * Math.cos(t), u, w * Math.sin(t)];
+      const nn = [d[0] / rx, d[1] / ry, d[2] / rz], L = Math.hypot(...nn);
+      const col = pick ? pick(d) : c;
+      S.push({ p: [cx + rx * d[0], cy + ry * d[1], cz + rz * d[2]], s: [R * 0.8, R * 0.8, R * 0.8], c: shade(col, nn.map((v) => v / L), cy, tall), a: 0.85 + Math.random() * 0.12 });
+    }
+  }
+  function shadowSplats() {                            // a soft dark patch under the feet
+    const S = [];
+    for (let i = 0; i < 70; i++) {
+      const r = Math.sqrt(Math.random()), t = Math.random() * 2 * Math.PI;
+      S.push({ p: [Math.cos(t) * r * 0.32, 0.015, Math.sin(t) * r * 0.42], s: [0.09, 0.004, 0.09], c: [0.06, 0.06, 0.06], a: 0.16 * (1 - r * 0.7) });
+    }
+    return resourceOf(S);
+  }
+  const splatEntity = (parent2, res) => { const e = new pc.Entity(); e.addComponent('gsplat', { resource: res }); parent2.addChild(e); return e; };
 
   // a person about 1.75 m tall (scaled per person), feet at y = 0, facing −Z
   function figure() {
     const root = new pc.Entity('person'), body = new pc.Entity(); root.addChild(body);
-    const shirt = mat(pick(SHIRTS)), legs = mat(pick(LEGS)), skin = mat(pick(SKIN)), hair = mat(pick(HAIR)), shoe = mat([.06, .06, .06]);
-    const coat = Math.random() < 0.35;                 // a longer coat over the hips
-    part(body, 'box', shirt, [0, 1.22, 0], [0.38, coat ? 0.68 : 0.56, 0.22]);       // torso
-    part(body, 'sphere', skin, [0, 1.64, 0], [0.2, 0.23, 0.21]);                    // head
-    part(body, 'sphere', hair, [0, 1.7, 0.02], [0.21, 0.15, 0.21]);                 // hair
-    const limb = (x, y, len, w, m, end, endM) => {
+    const shirt = muted(pick(SHIRTS)), legs = muted(pick(LEGS)), skin = muted(pick(SKIN), 0.9), hair = muted(pick(HAIR)), shoe = [.07, .07, .07];
+    const coat = Math.random() < 0.35, tall = 1.75, top = 1.5, bottom = coat ? 0.82 : 0.94;
+    const T = [];                                      // torso, neck, head and hair
+    tube(T, 0.18, 0.11, top - 0.06, bottom, shirt, tall);
+    blob(T, 0.2, 0.07, 0.12, top - 0.05, shirt, tall);                          // shoulders
+    tube(T, 0.05, 0.05, 1.56, top - 0.02, skin, tall);                          // neck
+    blob(T, 0.095, 0.115, 0.105, 1.65, skin, tall, (d) => (d[1] > 0.15 || (d[2] > 0.25 && d[1] > -0.5)) ? hair : skin);   // hair over the top and back
+    splatEntity(body, resourceOf(T));
+    const limb = (x, y, len, r, col, endR, endCol, endY, endZ) => {
       const hinge = new pc.Entity(); hinge.setLocalPosition(x, y, 0); body.addChild(hinge);
-      part(hinge, 'box', m, [0, -len / 2, 0], [w, len, w]);
-      if (end) part(hinge, 'box', endM, [0, -len - 0.03, -0.04], end);
-      return hinge;
+      const L = []; tube(L, r, r, 0, -len, col, tall, y - len);
+      blob(L, endR[0], endR[1], endR[2], -len - endY, endCol, tall, null, 0, endZ);
+      splatEntity(hinge, resourceOf(L)); return hinge;
     };
-    const legL = limb(-0.1, 0.92, 0.86, 0.15, legs, [0.12, 0.07, 0.26], shoe), legR = limb(0.1, 0.92, 0.86, 0.15, legs, [0.12, 0.07, 0.26], shoe);
-    const armL = limb(-0.24, 1.47, 0.62, 0.1, shirt, [0.08, 0.1, 0.08], skin), armR = limb(0.24, 1.47, 0.62, 0.1, shirt, [0.08, 0.1, 0.08], skin);
+    const legL = limb(-0.095, 0.93, 0.85, 0.07, legs, [0.055, 0.04, 0.12], shoe, 0.04, -0.05), legR = limb(0.095, 0.93, 0.85, 0.07, legs, [0.055, 0.04, 0.12], shoe, 0.04, -0.05);
+    const armL = limb(-0.23, 1.45, 0.6, 0.05, shirt, [0.04, 0.06, 0.04], skin, 0.04, 0), armR = limb(0.23, 1.45, 0.6, 0.05, shirt, [0.04, 0.06, 0.04], skin, 0.04, 0);
+    splatEntity(root, SHADOW || (SHADOW = shadowSplats()));
     const k = rnd(0.9, 1.08); root.setLocalScale(k, k, k);
     return { root, body, legL, legR, armL, armR, k };
   }
+  let SHADOW = null;
 
   const P = { cfg: null, paths: [], walkers: [], enabled: true, ents: [] };
 
@@ -100,7 +151,10 @@ export function createPeople(pc, app, parent) {
     }
     for (const w of P.walkers) if (w.idle) { w.idle = false; spawn(w, true); w.fade = 1; }
   }
-  function teardown() { P.ents.forEach((e) => e.destroy()); P.ents = []; P.walkers = []; P.paths = []; P.cfg = null; }
+  function teardown() {
+    P.ents.forEach((e) => e.destroy()); P.ents = []; P.walkers = []; P.paths = []; P.cfg = null;
+    resources.forEach((r) => { try { r.destroy(); } catch { } }); resources.length = 0; SHADOW = null;
+  }
   function setEnabled(on) { P.enabled = on; P.walkers.forEach((w) => { w.e.enabled = on && !w.idle; }); }
 
   // camera position in the parent's frame, to skip people too far away to see
