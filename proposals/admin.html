@@ -139,13 +139,21 @@
     const fa = new Set(a.proposals.map((p) => p.file)), fb = new Set(b.proposals.map((p) => p.file));
     b.proposals.filter((p) => !fa.has(p.file)).forEach((p) => out.push('Add: ' + p.title));
     a.proposals.filter((p) => !fb.has(p.file)).forEach((p) => out.push('Remove: ' + p.title));
+    b.sites.forEach((s) => { const o = a.sites.find((x) => x.id === s.id); if (JSON.stringify(o?.life?.people) !== JSON.stringify(s.life?.people)) out.push('People on ' + s.title + (s.life?.people ? '' : ': removed')); });
     if (!out.length && JSON.stringify(a) !== JSON.stringify(b)) out.push('Edited details.');
     return out.length ? 'Not yet published:\n' + out.join('\n') : 'No changes from the live site.';
   }
   function render() {
     $('enabled').checked = !!DATA.enabled;
-    $('sites').innerHTML = DATA.sites.length ? '<table><tr><th>Site</th><th>Scan</th><th>Grid fit</th></tr>' + DATA.sites.map((s) =>
-      `<tr><td>${esc(s.title)}</td><td><code>${esc(s.scan)}</code>${s.cleared ? `<br>cleared: <code>${esc(s.cleared)}</code>` : ''}</td><td>${s.fit ? 'ground within ' + s.fit.ground_median_error_m + ' m' : '—'}</td></tr>`).join('') + '</table>' : '<p class="note">No sites yet.</p>';
+    $('sites').innerHTML = DATA.sites.length ? '<table><tr><th>Site</th><th>Scan</th><th>Grid fit</th><th style="width:30%">People on the footpaths</th></tr>' + DATA.sites.map((s, i) => {
+      const P = s.life?.people, n = P?.paths?.length || 0, m = Math.round((P?.paths || []).reduce((t, p) => t + p.pts.reduce((u, q, j) => j ? u + Math.hypot(q[0] - p.pts[j - 1][0], q[2] - p.pts[j - 1][2]) : 0, 0), 0));
+      return `<tr><td>${esc(s.title)}</td><td><code>${esc(s.scan)}</code>${s.cleared ? `<br>cleared: <code>${esc(s.cleared)}</code>` : ''}</td><td>${s.fit ? 'ground within ' + s.fit.ground_median_error_m + ' m' : '—'}</td>
+       <td>${n ? `<label>People at once <input type="number" min="0" max="80" data-pc="${i}" value="${P.count ?? 16}" style="width:64px"></label><br><span class="note">${n} path${n === 1 ? '' : 's'}, ${m} m of footpath</span><br>` : '<span class="note">None yet.</span><br>'}
+       <a class="btn sm" href="./?preview=1&draft=1&edit=people&site=${encodeURIComponent(s.id)}" target="proposals-people" data-pe>Draw paths</a>${n ? ` <button class="btn sm" data-pdel="${i}">Remove people</button>` : ''}</td></tr>`;
+    }).join('') + '</table><p class="note">Draw paths opens the site with a footpath editor: click along footpaths and quays on the scan, then press Save to admin, and publish here.</p>' : '<p class="note">No sites yet.</p>';
+    $('sites').querySelectorAll('[data-pc]').forEach((el) => el.onchange = () => { DATA.sites[+el.dataset.pc].life.people.count = Math.max(0, Math.round(+el.value || 0)); $('changes').textContent = changes(); });
+    $('sites').querySelectorAll('[data-pe]').forEach((a) => a.onclick = () => savePreview());
+    $('sites').querySelectorAll('[data-pdel]').forEach((b) => b.onclick = () => { const s = DATA.sites[+b.dataset.pdel]; if (!confirm('Remove the people and their footpaths from ' + s.title + '?')) return; delete s.life.people; if (!Object.keys(s.life).length) delete s.life; render(); });
     $('nSite').innerHTML = DATA.sites.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
     $('list').innerHTML = DATA.proposals.length ? '<table><tr><th style="width:24%">Title</th><th style="width:18%">Student</th><th>Site</th><th>Year</th><th>Full name</th><th>File</th><th></th></tr>' + DATA.proposals.map((p, i) =>
       `<tr><td><input type="text" data-i="${i}" data-k="title" value="${esc(p.title)}"></td><td><input type="text" data-i="${i}" data-k="student" value="${esc(p.student)}"></td>
@@ -281,9 +289,19 @@
     } catch (e) { status('Not published: ' + e.message, 'warn'); }
     $('publish').disabled = false;
   };
+  // footpaths saved in the editor window (index.html?edit=people) arrive here
+  function takePeople(raw) {
+    let m = null; try { m = JSON.parse(raw); } catch { } if (!m?.site) return;
+    const s = DATA.sites.find((x) => x.id === m.site); if (!s) return;
+    s.life = s.life || {}; s.life.people = m.people;
+    try { localStorage.removeItem('proposals-people-edit'); } catch { }
+    render(); status(`People paths for ${s.title} added (${m.people.paths.length}). Preview, then publish.`, 'ok');
+  }
+  window.addEventListener('storage', (e) => { if (e.key === 'proposals-people-edit' && e.newValue) takePeople(e.newValue); });
   window.addEventListener('beforeunload', (e) => { if (Object.keys(pending).length) { e.preventDefault(); e.returnValue = ''; } });
 
   await load();
+  { const r = read('proposals-people-edit'); if (r) takePeople(r); }   // saved while this page was closed
 })().catch((e) => { console.error(e); document.getElementById('status').textContent = 'The admin page could not start: ' + e.message; });
 </script>
 </body>
