@@ -47,6 +47,9 @@
     m/s, "paths": [{ "pts": [[x, y, z], …], "width": m }]. They keep left, walk in pairs now and then, stop to look at the
     view, and carry on where paths join. The People button (and the headset menu) turns them off; with the sound on you
     hear the footsteps of anyone walking close by.
+  Sun & shadow (sun.js), on every site: the real sun for a date and time (Irish clock time) at the site, from "sun":
+  {"latlon": [lat, lon]} or the centre of Sligo. Proposals cast and take shadows; the scan's own buildings and trees
+  cast them too unless that box is unticked. Shadows land on a catcher surface read from the scan from above.
   Site information (a site's "info": {"file": "info/<site>.json"}), made by tools/make_site_info.py from the As Water Arrives
   town data: sewers (flowing downstream), water mains, electricity, buildings (tap one for its record) and a sea-level slider that
   floods the 2 m ground model, connected to the sea, and lights the buildings the water reaches.
@@ -94,6 +97,8 @@
   #infoBox .lay label { display: flex; align-items: center; gap: 6px; cursor: pointer }
   #infoBox .lay i { width: 14px; height: 4px; border-radius: 2px; display: inline-block }
   #infoBox input[type=range] { width: 100% }
+  #sunBox { margin-top: 10px } #sunBox input[type=range] { width: 100% } #sunLabel { margin-bottom: 4px; color: var(--ink) }
+  .sunQuick { display: flex; gap: 4px; margin: 2px 0 6px } .sunQuick button { flex: 1; font: inherit; font-size: 12px; border: 1px solid var(--rule); background: transparent; color: var(--ink); border-radius: 6px; padding: 3px 0; cursor: pointer }
   #infoCard { margin-top: 8px; border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; position: relative }
   #infoCard h3 { margin: 0 0 2px; font: 500 15px/1.25 Inter, sans-serif; padding-right: 20px }
   #infoCard dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0 0 } #infoCard dt { color: var(--mute) } #infoCard dd { margin: 0 }
@@ -120,6 +125,17 @@
   <div class="info" id="info" hidden></div>
   <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
   <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button><button class="btn ghost hostonly" id="water" aria-pressed="true" hidden>Water on</button><button class="btn ghost hostonly" id="people" aria-pressed="true" hidden>People on</button></div>
+  <div class="row"><button class="btn ghost hostonly" id="sunBtn" aria-pressed="false" title="The real sun for a date and time at the site, with shadows from the proposals and the existing buildings">Sun &amp; shadow</button></div>
+  <div id="sunBox" hidden>
+    <div class="dim" id="sunLabel"></div>
+    <label for="sunDay" class="dim">Date</label>
+    <input type="range" class="hostonly" id="sunDay" min="1" max="365" step="1" value="172">
+    <div class="sunQuick hostonly"><button type="button" data-d="80">21 Mar</button><button type="button" data-d="172">21 Jun</button><button type="button" data-d="264">21 Sep</button><button type="button" data-d="355">21 Dec</button></div>
+    <label for="sunTime" class="dim">Time</label>
+    <input type="range" class="hostonly" id="sunTime" min="240" max="1350" step="5" value="780">
+    <div class="row" style="margin-top:6px"><button class="btn ghost hostonly" id="sunPlay" aria-pressed="false">Play the day</button></div>
+    <label class="dim hostonly" style="display:block;margin-top:6px"><input type="checkbox" id="sunExisting"> Existing buildings and trees cast shadows too (rougher)</label>
+  </div>
   <div class="row"><button class="btn ghost" id="clearBtn" aria-pressed="true" hidden title="Hide the scan where the proposal stands, so existing buildings don't show through it">Site cleared under the model</button></div>
   <div id="infoBox" hidden>
     <b>Site information</b> <span class="dim">from As Water Arrives</span>
@@ -158,6 +174,7 @@ import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.25.0/sc
 import { XrPalmMenu, XrArPlacement, XrGrabMove, XrObjectGrab } from '../viewer/xr-viewer-controls.mjs';   // the archive viewer's own headset controls
 import { sharedRoom } from './shared-room.js';
 import { createPeople, createPathEditor } from './people.js';
+import { createSun, compass, dayLabel } from './sun.js';
 let SR = null;                                         // the shared room (shared-room.js), set up once the page is ready
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search), PREVIEW = params.has('preview');
@@ -230,6 +247,7 @@ function loadProposal(p) {
     asset.once('error', (e) => { status('Could not load ' + p.file + ': ' + e, true); resolve(null); });
     asset.ready(() => {
       const e = asset.resource.instantiateRenderEntity(); e.enabled = false; borough.addChild(e);
+      if (sunStudy.on) e.findComponents('render').forEach((r) => { r.castShadows = true; r.receiveShadows = true; });
       // how far is the model from its site? (a model moved to the origin before export lands kilometres away)
       const box = new pc.BoundingBox(); let first = true;
       e.enabled = true;
@@ -396,6 +414,7 @@ async function openSite(s) {
   }
   status('Loading the site scan …');
   scanE = await loadScan(s.scan, s.transform);
+  sunStudy.forSite(s); sunStudy.casters();
   if (s.cleared) { clearedE = await loadScan(s.cleared, s.transform); if (clearedE) clearedE.enabled = false; }
   $('vr').disabled = !app.xr.isAvailable(pc.XRTYPE_VR); $('ar').disabled = !app.xr.isAvailable(pc.XRTYPE_AR);
   apply();
@@ -610,6 +629,29 @@ function soundUpdate(dt) {
 // ---------------------------------------------------------------- life: cars cut from the scan, gulls over the water
 const life = { site: null, cars: [], gulls: [], boats: null, ents: [], water: null, waterOn: true, peopleOn: true };
 const people = createPeople(pc, app, borough);
+// ---------------------------------------------------------------- sun and shadow (sun.js)
+const sunStudy = createSun(pc, app, { borough, light: sun, camera, scanEntity: () => scanE, shadowCasters: () => Object.values(loaded).filter(Boolean) });
+let sunPlaying = false;
+const hhmm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+function sunUI() {
+  $('sunBtn').setAttribute('aria-pressed', sunStudy.on); $('sunBox').hidden = !sunStudy.on;
+  $('sunDay').value = sunStudy.day; $('sunTime').value = sunStudy.minutes; $('sunExisting').checked = sunStudy.existing;
+  $('sunPlay').setAttribute('aria-pressed', sunPlaying); $('sunPlay').textContent = sunPlaying ? 'Pause' : 'Play the day';
+  const p = sunStudy.pos;
+  $('sunLabel').textContent = `${dayLabel(sunStudy.year, sunStudy.day)}, ${hhmm(sunStudy.minutes)} · ` + (p.el > 0 ? `sun ${Math.round(p.el)}° up, in the ${compass(p.az)}` : 'the sun is down') + (sunStudy.baking ? ' · reading the scan…' : '');
+}
+$('sunBtn').onclick = () => { sunStudy.setOn(!sunStudy.on); if (!sunStudy.on) sunPlaying = false; sunUI(); };
+$('sunDay').oninput = () => { sunStudy.set(+$('sunDay').value, null); sunUI(); };
+$('sunTime').oninput = () => { sunStudy.set(null, +$('sunTime').value); sunUI(); };
+document.querySelectorAll('.sunQuick button').forEach((b) => b.onclick = () => { sunStudy.set(+b.dataset.d, null); sunUI(); });
+$('sunPlay').onclick = () => { sunPlaying = !sunPlaying; sunUI(); };
+$('sunExisting').onchange = () => { sunStudy.setExisting($('sunExisting').checked); };
+function sunTick(dt) {
+  if (!sunStudy.on) return;
+  if (sunPlaying) { let m = sunStudy.minutes + dt * 40; if (m > 1350) m = 240; sunStudy.set(null, m); $('sunTime').value = sunStudy.minutes; }   // a day in about half a minute
+  sunStudy.update();
+  if ((sunTick.n = (sunTick.n || 0) + 1) % 15 === 0) sunUI();
+}
 function teardownLife() { people.teardown(); life.cars.forEach((c) => carVoice(c, false)); life.boats?.list.forEach((b) => carVoice(b, false, 'boats')); life.boats = null; life.ents.forEach((e) => e.destroy()); life.cars = []; life.gulls = []; life.ents = []; life.site = null; life.water = null; }
 function carVoice(c, on, kind = 'cars') {              // a car's (or boat's) own engine loop, which follows it
   if (on && !c.voice && snd.ctx) {
@@ -1139,6 +1181,11 @@ const MENU = new XrPalmMenu(app, camera, [
   { label: () => (info.level <= 0.46 ? 'Sea level: today' : `Sea level: ${info.level.toFixed(2)} m`), visible: () => !!info.data && !!info.ground,
     stepper: { can: (d) => lead() && seaNext(d) !== null, step: (d) => { if (!lead()) return; const v = seaNext(d); if (v !== null) { $('sea').value = v; info.level = v; $('sea').oninput(); } } } },
   { label: () => 'Moving water', checked: () => life.waterOn, visible: () => !!site?.life?.water, action: () => { if (lead()) $('water').onclick(); } },
+  { label: () => 'Sun & shadow', checked: () => sunStudy.on, action: () => { if (lead()) $('sunBtn').onclick(); } },
+  { label: () => `${dayLabel(sunStudy.year, sunStudy.day)}`, visible: () => sunStudy.on,
+    stepper: { can: () => lead(), step: (d) => { if (!lead()) return; let m = new Date(Date.UTC(sunStudy.year, 0, sunStudy.day)).getUTCMonth() + d; m = (m + 12) % 12; sunStudy.set(Math.round((Date.UTC(sunStudy.year, m, 21) - Date.UTC(sunStudy.year, 0, 0)) / 864e5), null); sunUI(); } } },
+  { label: () => `Time ${hhmm(sunStudy.minutes)}`, visible: () => sunStudy.on,
+    stepper: { can: (d) => lead() && (d > 0 ? sunStudy.minutes < 1350 : sunStudy.minutes > 240), step: (d) => { if (!lead()) return; sunStudy.set(null, Math.round(sunStudy.minutes / 60) * 60 + d * 60); sunUI(); } } },
   { label: () => 'People', checked: () => life.peopleOn, visible: () => !!site?.life?.people?.paths?.length, action: () => { if (lead()) $('people').onclick(); } },
   { label: () => 'Sound', checked: () => snd.on, visible: () => !!site?.sound, action: () => (snd.on ? soundStop(true) : soundStart()) },
   { label: () => 'Reset position', action: () => xrPlaceAtStart() },
@@ -1297,7 +1344,7 @@ app.xr.on('end', () => { xrRefSpace?.removeEventListener('reset', xrRecentred); 
 const wasDown = new Map();
 function pressed(src, i) { const d = !!src.gamepad?.buttons[i]?.pressed, k = src.id + ':' + i, w = wasDown.get(k); wasDown.set(k, d); return d && !w; }
 app.on('update', (dt) => {
-  clearTick(); lifeUpdate(dt); soundUpdate(dt);
+  clearTick(); lifeUpdate(dt); soundUpdate(dt); sunTick(dt);
   if (!app.xr.active) { if (SR?.presenting) return; flightUpdate(dt); updateOrbit(); return; }
   // the right hand's ray: the menu first, then buildings; while it is on either, the trigger doesn't teleport
   const rh = app.xr.input.inputSources.find((s) => s.handedness === 'right');
@@ -1331,7 +1378,7 @@ SR = sharedRoom({
   pc, app, camera, table, world,
   site: () => site,
   isAR: () => app.xr.active && xrKind === pc.XRTYPE_AR,
-  getState: () => ({ site: site?.id || null, proposal: current?.file || null, mode, layers: { ...info.layers }, sea: +(+$('sea').value).toFixed(2), water: life.waterOn, people: life.peopleOn }),
+  getState: () => ({ site: site?.id || null, proposal: current?.file || null, mode, layers: { ...info.layers }, sea: +(+$('sea').value).toFixed(2), water: life.waterOn, people: life.peopleOn, sun: sunStudy.state }),
   applyState: async (s) => {                           // a guest follows the host
     if (s.site && s.site !== site?.id) { const i = sites.findIndex((x) => x.id === s.site); if (i >= 0) { $('site').value = String(i); await openSite(sites[i]); } }
     const p = s.proposal ? siteProposals().find((x) => x.file === s.proposal) : null;
@@ -1343,6 +1390,7 @@ SR = sharedRoom({
     if (lay) applyInfo();
     if (s.water !== undefined && s.water !== life.waterOn) $('water').onclick();
     if (s.people !== undefined && s.people !== life.peopleOn) $('people').onclick();
+    if (s.sun) { if (s.sun.on !== sunStudy.on) sunStudy.setOn(s.sun.on); sunStudy.set(s.sun.day, s.sun.minutes); if (s.sun.existing !== sunStudy.existing) sunStudy.setExisting(s.sun.existing); sunUI(); }
     if (s.sea !== undefined && Math.abs(s.sea - +$('sea').value) > 0.001) { $('sea').value = s.sea; $('sea').oninput(); }
   },
   setMode: (m) => (m === 'proposed' ? $('mProposed').onclick() : setMode('existing')),
@@ -1358,7 +1406,7 @@ SR = sharedRoom({
 
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { people, get pathEditor() { return pathEditor; }, XRP, cardBuild, cardDraw, rayBuilding, MENU, grabMove, tableGrab, arPlace, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; }, get sr() { return SR; } };
+window.__prop = { sunStudy, sunUI, people, get pathEditor() { return pathEditor; }, XRP, cardBuild, cardDraw, rayBuilding, MENU, grabMove, tableGrab, arPlace, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; }, get sr() { return SR; } };
 </script>
 </body>
 </html>
