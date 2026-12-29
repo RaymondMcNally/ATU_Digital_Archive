@@ -43,6 +43,10 @@
   - water: a moving water surface at "level" m OD, for where the scan's water is thin or missing. "file" is a mask image, one pixel
     per "cell" metres from (x0, z0), rows north to south: 0 = land, 1–255 = water (its distance from the shore, 255 = 24 m+).
     It fades out between "fade": [from, to] metres from the site's target. The Water button turns it off to show the scan's own water.
+  - people: walkers on footpaths drawn in the admin (Sites → People → Draw paths), see people.js: "count", "speed": [min, max]
+    m/s, "paths": [{ "pts": [[x, y, z], …], "width": m }]. They keep left, walk in pairs now and then, stop to look at the
+    view, and carry on where paths join. The People button (and the headset menu) turns them off; with the sound on you
+    hear the footsteps of anyone walking close by.
   Site information (a site's "info": {"file": "info/<site>.json"}), made by tools/make_site_info.py from the As Water Arrives
   town data: sewers (flowing downstream), water mains, electricity, buildings (tap one for its record) and a sea-level slider that
   floods the 2 m ground model, connected to the sea, and lights the buildings the water reaches.
@@ -115,7 +119,7 @@
   <div class="list hostonly" id="list"></div>
   <div class="info" id="info" hidden></div>
   <div class="row"><button class="btn" id="vr" disabled>Enter VR</button><button class="btn" id="ar" disabled>Tabletop AR</button></div>
-  <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button><button class="btn ghost hostonly" id="water" aria-pressed="true" hidden>Water on</button></div>
+  <div class="row" id="soundRow" hidden><button class="btn ghost" id="sound" aria-pressed="false">Sound off</button><button class="btn ghost" id="tour" hidden>Fly-through</button><button class="btn ghost hostonly" id="water" aria-pressed="true" hidden>Water on</button><button class="btn ghost hostonly" id="people" aria-pressed="true" hidden>People on</button></div>
   <div class="row"><button class="btn ghost" id="clearBtn" aria-pressed="true" hidden title="Hide the scan where the proposal stands, so existing buildings don't show through it">Site cleared under the model</button></div>
   <div id="infoBox" hidden>
     <b>Site information</b> <span class="dim">from As Water Arrives</span>
@@ -153,6 +157,7 @@ import { XrNavigation } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.25.0/scr
 import { XrControllers } from 'https://cdn.jsdelivr.net/npm/playcanvas@2.25.0/scripts/esm/xr/xr-controllers.mjs';
 import { XrPalmMenu, XrArPlacement, XrGrabMove, XrObjectGrab } from '../viewer/xr-viewer-controls.mjs';   // the archive viewer's own headset controls
 import { sharedRoom } from './shared-room.js';
+import { createPeople, createPathEditor } from './people.js';
 let SR = null;                                         // the shared room (shared-room.js), set up once the page is ready
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search), PREVIEW = params.has('preview');
@@ -164,7 +169,8 @@ const status = (t, warn) => { $('status').textContent = t; $('status').className
 let DATA = null;
 try { DATA = await (await fetch('proposals.json?v=' + Date.now(), { cache: 'no-store' })).json(); } catch { }
 // unsaved changes from the admin page only when it asks for them (&draft=1); plain ?preview=1 shows what is published
-const DRAFT = PREVIEW && params.has('draft');
+const DRAFT = PREVIEW && params.has('draft'), EDIT_PEOPLE = DRAFT && params.get('edit') === 'people';
+let pathEditor = null;                                 // the footpath editor (?edit=people from the admin page)
 if (DRAFT) { try { const p = JSON.parse(localStorage.getItem('proposals-preview') || 'null'); if (p) DATA = p; } catch { } }
 if (!DATA || (!DATA.enabled && !PREVIEW)) { $('closed').style.display = 'grid'; await new Promise(() => {}); }   // closed: stop here
 $('panel').hidden = false;
@@ -383,7 +389,8 @@ async function openSite(s) {
   for (const k of Object.keys(loaded)) delete loaded[k];
   scanE = clearedE = null; stopFlight();
   renderList(); setMode('existing'); placeView(); if (SR && (SR.presenting || (app.xr.active && xrKind === pc.XRTYPE_AR && SR.inRoom))) SR.poseTable(); soundForSite(); buildLife(s); buildInfo(s);
-  $('soundRow').hidden = !(s.sound || s.tour || s.life?.water); $('sound').hidden = !s.sound; $('tour').hidden = !s.tour; $('water').hidden = !s.life?.water;
+  const hasPeople = !!s.life?.people?.paths?.length;
+  $('soundRow').hidden = !(s.sound || s.tour || s.life?.water || hasPeople); $('sound').hidden = !s.sound; $('tour').hidden = !s.tour; $('water').hidden = !s.life?.water; $('people').hidden = !hasPeople;
   if (!app.xr.active) {                                // arrive from high above, like a drone settling over the site
     const end = orbitNow(); orbit.dist = end.dist * 2.4; orbit.pitch = 70; orbit.yaw = end.yaw - 50; flyTo([end], 4);
   }
@@ -393,6 +400,12 @@ async function openSite(s) {
   $('vr').disabled = !app.xr.isAvailable(pc.XRTYPE_VR); $('ar').disabled = !app.xr.isAvailable(pc.XRTYPE_AR);
   apply();
   if (SR && (SR.presenting || (app.xr.active && xrKind === pc.XRTYPE_AR && SR.inRoom))) SR.poseTable();   // placeView reset the table
+  if (EDIT_PEOPLE && !pathEditor) {                   // the admin page's footpath editor for this site
+    pathEditor = createPathEditor(pc, app, camera, borough, s.id, people, s.life?.people, (cfg) => {
+      try { localStorage.setItem('proposals-people-edit', JSON.stringify({ site: s.id, people: cfg, t: Date.now() })); } catch { }
+    });
+    $('panel').hidden = true;
+  }
   const pre = params.get('proposal'); if (pre) { params.delete('proposal'); const p = siteProposals().find((x) => x.file.endsWith(pre)); if (p) choose(p); }
 }
 
@@ -415,7 +428,7 @@ const cv = $('c');
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 cv.addEventListener('pointerdown', (e) => { clickAt = [e.clientX, e.clientY]; stopFlight(); cv.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
 let clickAt = null;
-cv.addEventListener('pointerup', (e) => { drag = null; if (clickAt && Math.hypot(e.clientX - clickAt[0], e.clientY - clickAt[1]) < 5 && e.button === 0) pickBuilding(e.clientX, e.clientY); clickAt = null; });
+cv.addEventListener('pointerup', (e) => { drag = null; if (clickAt && Math.hypot(e.clientX - clickAt[0], e.clientY - clickAt[1]) < 5 && e.button === 0) (pathEditor ? pathEditor.click(e.clientX, e.clientY) : pickBuilding(e.clientX, e.clientY)); clickAt = null; });
 const pts = new Map();
 cv.addEventListener('pointermove', (e) => {
   pts.set(e.pointerId, [e.clientX, e.clientY]);
@@ -574,6 +587,12 @@ function soundUpdate(dt) {
     carVoice(b, b.e.enabled && !!snd.boatBuf, 'boats');
     if (b.voice) { const q = b.e.getLocalPosition(); setPos(b.voice.p, q.x, q.y + 0.6, q.z, t); b.voice.g.gain.setTargetAtTime((S.boats.gain ?? 0.9) * (b.state === 'docked' ? 0.15 : 1), t, 0.8); b.voice.n.playbackRate.setTargetAtTime(0.7 + 0.3 * Math.min(1, b.v / 3), t, 0.5); }
   });
+  // footsteps of the people walking close by, each on their own stride
+  if (snd.steps.length && S.steps) for (const w of people.near(_lp, 14)) {
+    const st = Math.floor(w.phase / Math.PI);
+    if (w.stepAt !== undefined && st !== w.stepAt) { const q = w.e.getLocalPosition(); playOnce(snd.steps[Math.floor(Math.random() * snd.steps.length)], (S.steps.gain ?? 0.35) * rnd(0.35, 0.6), rnd(0.95, 1.12), t + 0.02, [q.x, q.y, q.z], 2); }
+    w.stepAt = st;
+  }
   if (snd.calls?.bufs.length && t >= snd.nextCall) { gullCall(t + 0.05); snd.nextCall = t + rnd(...(snd.calls.every || [6, 14])); }
   // footsteps only while walking in VR (the rig moves when you glide or teleport)
   if (app.xr.active && xrKind === pc.XRTYPE_VR && S.steps) {
@@ -589,8 +608,9 @@ function soundUpdate(dt) {
 }
 
 // ---------------------------------------------------------------- life: cars cut from the scan, gulls over the water
-const life = { site: null, cars: [], gulls: [], boats: null, ents: [], water: null, waterOn: true };
-function teardownLife() { life.cars.forEach((c) => carVoice(c, false)); life.boats?.list.forEach((b) => carVoice(b, false, 'boats')); life.boats = null; life.ents.forEach((e) => e.destroy()); life.cars = []; life.gulls = []; life.ents = []; life.site = null; life.water = null; }
+const life = { site: null, cars: [], gulls: [], boats: null, ents: [], water: null, waterOn: true, peopleOn: true };
+const people = createPeople(pc, app, borough);
+function teardownLife() { people.teardown(); life.cars.forEach((c) => carVoice(c, false)); life.boats?.list.forEach((b) => carVoice(b, false, 'boats')); life.boats = null; life.ents.forEach((e) => e.destroy()); life.cars = []; life.gulls = []; life.ents = []; life.site = null; life.water = null; }
 function carVoice(c, on, kind = 'cars') {              // a car's (or boat's) own engine loop, which follows it
   if (on && !c.voice && snd.ctx) {
     const S = site.sound[kind], buf = kind === 'cars' ? snd.carBuf : snd.boatBuf;
@@ -626,6 +646,7 @@ function gullMesh() {                                  // a herring gull about 1
 }
 async function buildLife(s) {
   teardownLife(); life.site = s; const A = s.life; if (!A) return;
+  if (A.people && !EDIT_PEOPLE) { people.build(A.people); people.setEnabled(life.peopleOn); }
   const area = A.gulls && (A.gulls.area || s.sound?.calls?.area), ground = s.sound?.ground ?? s.target[1];
   if (A.gulls && area) for (let i = 0; i < (A.gulls.count || 3); i++) {
     const { g, wings } = gullMesh(), xs = area.map((a) => a[0]), zs = area.map((a) => a[1]);
@@ -719,6 +740,7 @@ function lifeUpdate(dt) {
     }
   }
 
+  people.update(dt, camera.getPosition(), app.xr.active && xrKind === pc.XRTYPE_AR ? 1e9 : 260);
   dt = Math.min(dt, 0.1);
   for (const c of life.cars) {
     if (!c.on) {
@@ -850,6 +872,8 @@ async function buildWater(s, W) {
 function waterButton() { $('water').setAttribute('aria-pressed', life.waterOn); $('water').textContent = life.waterOn ? 'Water on' : 'Water off'; }
 $('clearBtn').onclick = () => { CLEAR.on = !CLEAR.on; clearApply(); };
 $('water').onclick = () => { life.waterOn = !life.waterOn; if (life.water) life.water.enabled = life.waterOn; waterButton(); };
+function peopleButton() { $('people').setAttribute('aria-pressed', life.peopleOn); $('people').textContent = life.peopleOn ? 'People on' : 'People off'; }
+$('people').onclick = () => { life.peopleOn = !life.peopleOn; people.setEnabled(life.peopleOn); peopleButton(); };
 
 // ---------------------------------------------------------------- site information: networks, buildings and the sea from As Water Arrives
 const LINE_VS = `
@@ -1115,6 +1139,7 @@ const MENU = new XrPalmMenu(app, camera, [
   { label: () => (info.level <= 0.46 ? 'Sea level: today' : `Sea level: ${info.level.toFixed(2)} m`), visible: () => !!info.data && !!info.ground,
     stepper: { can: (d) => lead() && seaNext(d) !== null, step: (d) => { if (!lead()) return; const v = seaNext(d); if (v !== null) { $('sea').value = v; info.level = v; $('sea').oninput(); } } } },
   { label: () => 'Moving water', checked: () => life.waterOn, visible: () => !!site?.life?.water, action: () => { if (lead()) $('water').onclick(); } },
+  { label: () => 'People', checked: () => life.peopleOn, visible: () => !!site?.life?.people?.paths?.length, action: () => { if (lead()) $('people').onclick(); } },
   { label: () => 'Sound', checked: () => snd.on, visible: () => !!site?.sound, action: () => (snd.on ? soundStop(true) : soundStart()) },
   { label: () => 'Reset position', action: () => xrPlaceAtStart() },
   { label: () => (xrKind === pc.XRTYPE_AR ? 'Exit AR' : 'Exit VR'), action: () => { try { app.xr.end(); } catch { /* already ending */ } } },
@@ -1306,7 +1331,7 @@ SR = sharedRoom({
   pc, app, camera, table, world,
   site: () => site,
   isAR: () => app.xr.active && xrKind === pc.XRTYPE_AR,
-  getState: () => ({ site: site?.id || null, proposal: current?.file || null, mode, layers: { ...info.layers }, sea: +(+$('sea').value).toFixed(2), water: life.waterOn }),
+  getState: () => ({ site: site?.id || null, proposal: current?.file || null, mode, layers: { ...info.layers }, sea: +(+$('sea').value).toFixed(2), water: life.waterOn, people: life.peopleOn }),
   applyState: async (s) => {                           // a guest follows the host
     if (s.site && s.site !== site?.id) { const i = sites.findIndex((x) => x.id === s.site); if (i >= 0) { $('site').value = String(i); await openSite(sites[i]); } }
     const p = s.proposal ? siteProposals().find((x) => x.file === s.proposal) : null;
@@ -1317,6 +1342,7 @@ SR = sharedRoom({
     for (const k of ['sewer', 'water', 'electric', 'buildings']) if (!!s.layers?.[k] !== !!info.layers[k]) { info.layers[k] = !!s.layers?.[k]; lay = true; const c = document.querySelector(`#infoBox [data-l=${k}]`); if (c) c.checked = info.layers[k]; }
     if (lay) applyInfo();
     if (s.water !== undefined && s.water !== life.waterOn) $('water').onclick();
+    if (s.people !== undefined && s.people !== life.peopleOn) $('people').onclick();
     if (s.sea !== undefined && Math.abs(s.sea - +$('sea').value) > 0.001) { $('sea').value = s.sea; $('sea').oninput(); }
   },
   setMode: (m) => (m === 'proposed' ? $('mProposed').onclick() : setMode('existing')),
@@ -1332,7 +1358,7 @@ SR = sharedRoom({
 
 if (!sites.length) status('No sites yet. Add one in proposals.json.', true);
 else openSite(startSite());
-window.__prop = { XRP, cardBuild, cardDraw, rayBuilding, MENU, grabMove, tableGrab, arPlace, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; }, get sr() { return SR; } };
+window.__prop = { people, get pathEditor() { return pathEditor; }, XRP, cardBuild, cardDraw, rayBuilding, MENU, grabMove, tableGrab, arPlace, info, setSea, selectBuilding, pickBuilding, get waterMat() { return waterMat; }, app, choose, setMode, loaded, snd, life, orbit, startTour, get flight() { return flight; }, get site() { return site; }, get sr() { return SR; } };
 </script>
 </body>
 </html>
